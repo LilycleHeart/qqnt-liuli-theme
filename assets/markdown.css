@@ -2,7 +2,7 @@
  * 琉璃 · Markdown 行内渲染（移植自 BetterQQNT 的 .inline-md）
  * 对应 renderer/index.js 里的 llMarkdownPass()
  * ============================================================ */
-.ll-inline-md .text-normal code {
+.ll-inline-md :is(.text-normal, .text-element, .fwd-content) code {
   margin: 0 2px;
   padding: 1px 5px;
   font-family: 'Cascadia Code', Consolas, 'MiSans', monospace !important;
@@ -12,18 +12,18 @@
   color: inherit;
 }
 
-.ll-inline-md .text-normal strong {
+.ll-inline-md :is(.text-normal, .text-element, .fwd-content) strong {
   font-weight: 600;
 }
-.ll-inline-md .text-normal em {
+.ll-inline-md :is(.text-normal, .text-element, .fwd-content) em {
   font-style: italic;
 }
-.ll-inline-md .text-normal del {
+.ll-inline-md :is(.text-normal, .text-element, .fwd-content) del {
   opacity: 0.7;
 }
 
 /* 剧透：模糊，悬停或按住时显示 */
-.ll-inline-md .text-normal .ll-spoiler {
+.ll-inline-md :is(.text-normal, .text-element, .fwd-content) .ll-spoiler {
   display: inline-block;
   padding: 0 4px;
   border-radius: 4px;
@@ -35,16 +35,16 @@
 /* 亮色：深色字压 12% 的深色底，blur 之后仍然认得出字（遮罩失效）。
  * 亮色的玻璃底本来就是浅色，用同一族亚克力色做接近实心的遮罩：
  * 既挡得住文字，悬停去掉 blur 后深色字仍然可读。 */
-body[data-liuli-dark='0'] .ll-inline-md .text-normal .ll-spoiler {
+body[data-liuli-dark='0'] .ll-inline-md :is(.text-normal, .text-element, .fwd-content) .ll-spoiler {
   background: rgba(var(--ll-acrylic), 0.94);
 }
-.ll-inline-md .text-normal .ll-spoiler:hover,
-.ll-inline-md .text-normal .ll-spoiler:active {
+.ll-inline-md :is(.text-normal, .text-element, .fwd-content) .ll-spoiler:hover,
+.ll-inline-md :is(.text-normal, .text-element, .fwd-content) .ll-spoiler:active {
   filter: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ll-inline-md .text-normal .ll-spoiler {
+  .ll-inline-md :is(.text-normal, .text-element, .fwd-content) .ll-spoiler {
     transition: none;
   }
 }
@@ -73,7 +73,8 @@ body[data-liuli-dark='0'] .ll-inline-md .text-normal .ll-spoiler {
  * ============================================================ */
 @scope (body:not([data-liuli-chat-style='classic'])) {
 .ml-item .msg-content-container .user-name,
-.ml-item .msg-content-container .user-name * {
+.ml-item .msg-content-container .user-name > .text-ellipsis,
+.ml-item .msg-content-container .user-name > span {
   color: var(--ll-name, var(--ll-tertiary, var(--ll-brand))) !important;
 }
 .ml-item .msg-content-container .user-name .q-tag,
@@ -112,6 +113,17 @@ body[data-liuli-dark='0'] .ll-inline-md .text-normal .ll-spoiler {
  * 代码块、图标字体不换：前者规则选择器更具体，后者 QQ 用的是 SVG。
  * ============================================================ */
 body[data-ll-font],
-body[data-ll-font] *:not(code):not(pre):not(kbd) {
+body[data-ll-font] input,
+body[data-ll-font] textarea,
+body[data-ll-font] button,
+body[data-ll-font] select,
+body[data-ll-font] .q-button,
+body[data-ll-font] .q-input .q-input__inner,
+body[data-ll-font] .item-body-text,
+body[data-ll-font] .guide-tips-button,
+body[data-ll-font] .driver-popover,
+body[data-ll-font] .driver-popover-title,
+body[data-ll-font] .driver-popover-description,
+body[data-ll-font] .driver-popover-footer {
   font-family: var(--ll-font) !important;
 }

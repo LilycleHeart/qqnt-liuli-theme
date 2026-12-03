@@ -1,5 +1,7 @@
 /* Keep the native nodes readable for the capsule without reserving their space. */
-body[data-liuli-scroll-time] .chat-msg-area :is(.message__timestamp, .message-container .only-time, .message-container .send-time) {
+body[data-liuli-scroll-time] .chat-msg-area .message__timestamp,
+body[data-liuli-scroll-time] .chat-msg-area .message-container .only-time,
+body[data-liuli-scroll-time] .chat-msg-area .message-container .send-time {
   display: none !important;
 }
 /* A standalone divider has no message body; remove its wrapper spacing too. */

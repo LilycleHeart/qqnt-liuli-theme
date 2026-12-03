@@ -263,14 +263,34 @@ body:not([data-liuli-chat-style='classic']) {
  * 主题把前两个设成了 transparent，导致详情页整块透明、壁纸透出来。
  * 作用域用类名前缀 lucky-money：红包卡片、详情页、发红包弹层都在这个作用域里，
  * 长消息卡片不在，不受影响。 */
-body [class*='lucky-money'] {
+body .lucky-money__container,
+body .lucky-money__self,
+body .lucky-money__mask,
+body .lucky-money__bg,
+body .lucky-money__content,
+body .lucky-money__detail {
   --background_05: #ffffff !important;
   --bg_bottom_light: #ffffff !important;
   --bg_bottom_standard: #f5f5f5 !important;
 }
-body[q-theme='dark']:not([data-liuli-dark='0']) [class*='lucky-money'],
-body.q-theme-tokens-dark:not([data-liuli-dark='0']) [class*='lucky-money'],
-body[data-liuli-dark='1'] [class*='lucky-money'] {
+body[q-theme='dark']:not([data-liuli-dark='0']) .lucky-money__container,
+body[q-theme='dark']:not([data-liuli-dark='0']) .lucky-money__self,
+body[q-theme='dark']:not([data-liuli-dark='0']) .lucky-money__mask,
+body[q-theme='dark']:not([data-liuli-dark='0']) .lucky-money__bg,
+body[q-theme='dark']:not([data-liuli-dark='0']) .lucky-money__content,
+body[q-theme='dark']:not([data-liuli-dark='0']) .lucky-money__detail,
+body.q-theme-tokens-dark:not([data-liuli-dark='0']) .lucky-money__container,
+body.q-theme-tokens-dark:not([data-liuli-dark='0']) .lucky-money__self,
+body.q-theme-tokens-dark:not([data-liuli-dark='0']) .lucky-money__mask,
+body.q-theme-tokens-dark:not([data-liuli-dark='0']) .lucky-money__bg,
+body.q-theme-tokens-dark:not([data-liuli-dark='0']) .lucky-money__content,
+body.q-theme-tokens-dark:not([data-liuli-dark='0']) .lucky-money__detail,
+body[data-liuli-dark='1'] .lucky-money__container,
+body[data-liuli-dark='1'] .lucky-money__self,
+body[data-liuli-dark='1'] .lucky-money__mask,
+body[data-liuli-dark='1'] .lucky-money__bg,
+body[data-liuli-dark='1'] .lucky-money__content,
+body[data-liuli-dark='1'] .lucky-money__detail {
   --background_05: #212121 !important;
   --bg_bottom_light: #1b1b1b !important;
   --bg_bottom_standard: #111111 !important;

@@ -682,4 +682,340 @@ test('滚动期样式失效热点已消解：无宽屏 :has()、无通配后缀�
     'syncShellMarkers must maintain data-liuli-wide');
   const shellClassLine = source.slice(source.indexOf('const shellClass ='), source.indexOf('\n', source.indexOf('const shellClass =')));
   assert(shellClassLine.includes('container--wide'), 'shellClass must include container--wide');
+
+  const fwdStart = source.indexOf('function syncForwardBars()');
+  const fwdEnd = source.indexOf('function syncContactMarkers', fwdStart);
+  assert(fwdStart > 0 && fwdEnd > fwdStart);
+  const fwdSrc = source.slice(fwdStart, fwdEnd);
+  assert(fwdSrc.includes("querySelector(':scope > .msg-input')"), 'syncForwardBars must require a sibling .msg-input');
+});
+
+test('llMarkdownPass renders inline markdown in forwarded windows and leaf forward cards without clobbering mixed elements', () => {
+  const makeNode = (classes = [], opts = {}) => {
+    const cls = new Set(classes);
+    const node = {
+      children: opts.children || [],
+      parentElement: opts.parentElement || null,
+      textContent: opts.textContent || '',
+      innerHTML: undefined,
+      classList: {
+        contains: c => cls.has(c),
+        add: c => cls.add(c),
+        remove: c => cls.delete(c),
+        has: c => cls.has(c)
+      },
+      closest: sel => {
+        const parts = sel.split(',').map(s => s.trim().replace(/^\./, ''));
+        for (let cur = node; cur; cur = cur.parentElement) {
+          if (parts.some(p => cur.classList.contains(p))) return cur;
+        }
+        return null;
+      },
+      querySelectorAll: () => []
+    };
+    return node;
+  };
+  const mc1 = makeNode(['message-container']);
+  const box1 = makeNode(['message-content'], { parentElement: mc1 });
+  const tn1 = makeNode(['text-normal'], { parentElement: box1, textContent: '**bold** `code`' });
+  const mc2 = makeNode(['message-container']);
+  const teLeaf = makeNode(['text-element'], { parentElement: mc2, textContent: '~~del~~ ||spoiler||' });
+  const fwdCard = makeNode(['forward-msg']);
+  const fwdLeaf = makeNode(['fwd-content'], { parentElement: fwdCard, textContent: 'Alice: **hi** `x`' });
+  const fwdMixedCard = makeNode(['forward-msg']);
+  const fwdMixed = makeNode(['fwd-content'], { parentElement: fwdMixedCard, textContent: '**ignored**', children: [makeNode(['preview-author'])] });
+  const mcMixed = makeNode(['message-container']);
+  const innerTn = makeNode(['text-normal'], { parentElement: null, textContent: '**inner**' });
+  const teMixed = makeNode(['text-element'], { parentElement: mcMixed, textContent: '**inner**', children: [innerTn] });
+  innerTn.parentElement = teMixed;
+
+  const store = new Map();
+  const root = {
+    matches: () => false,
+    querySelectorAll: sel => {
+      assert(sel.includes('.message-container .text-normal') && sel.includes('.forward-msg .fwd-content'));
+      return [tn1, teLeaf, fwdLeaf, fwdMixed, teMixed, innerTn];
+    }
+  };
+  const ctx = {
+    localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
+    document: { body: root }
+  };
+  vm.createContext(ctx);
+  vm.runInContext([
+    functionSource('elementsWithin'),
+    source.slice(source.indexOf("  const LL_MD_KEY = 'liuli-md-render';"), source.indexOf('  function llBuildSwitchRow('))
+  ].join('\n'), ctx);
+
+  ctx.llMarkdownPass(root);
+  assert.equal(tn1.innerHTML, '<strong>bold</strong> <code>code</code>');
+  assert(box1.classList.has('ll-inline-md'));
+  assert.equal(teLeaf.innerHTML, '<del>del</del> <span class="ll-spoiler">spoiler</span>');
+  assert(mc2.classList.has('ll-inline-md'));
+  assert.equal(fwdLeaf.innerHTML, 'Alice: <strong>hi</strong> <code>x</code>');
+  assert(fwdCard.classList.has('ll-inline-md'));
+  assert.equal(fwdMixed.innerHTML, undefined);
+  assert.equal(teMixed.innerHTML, undefined);
+  assert.equal(innerTn.innerHTML, '<strong>inner</strong>');
+  assert(mcMixed.classList.has('ll-inline-md'));
+
+  store.set('liuli-md-render', '0');
+  ctx.llMarkdownPass(root);
+  assert.equal(tn1.textContent, '**bold** `code`');
+  assert.equal(teLeaf.textContent, '~~del~~ ||spoiler||');
+  assert.equal(fwdLeaf.textContent, 'Alice: **hi** `x`');
+  assert.equal(innerTn.textContent, '**inner**');
+  assert(!box1.classList.has('ll-inline-md') && !mc2.classList.has('ll-inline-md') && !fwdCard.classList.has('ll-inline-md'));
+});
+
+test('第三轮滚动性能优化：主窗免除通用字体/过渡/选色扫描，aux 动画与 panel 样式按需注入', () => {
+  const themeDir = path.join(__dirname, '..');
+  const stripCss = text => text.replace(/\/\*[\s\S]*?\*\//g, '');
+  const markdownCss = stripCss(fs.readFileSync(path.join(themeDir, 'assets/markdown.css'), 'utf8'));
+  const motionCss = stripCss(fs.readFileSync(path.join(themeDir, 'assets/motion.css'), 'utf8'));
+  const panelCss = stripCss(fs.readFileSync(path.join(themeDir, 'assets/panel.css'), 'utf8'));
+  const integrationCss = stripCss(fs.readFileSync(path.join(themeDir, 'assets/integration.css'), 'utf8'));
+  const liuliCss = stripCss(fs.readFileSync(path.join(themeDir, 'assets/liuli.css'), 'utf8'));
+  const tokensCss = stripCss(fs.readFileSync(path.join(themeDir, 'assets/qq-tokens.css'), 'utf8'));
+  const scrollTimeCss = stripCss(fs.readFileSync(path.join(themeDir, 'assets/scroll-time.css'), 'utf8'));
+  const inputBarCss = stripCss(fs.readFileSync(path.join(themeDir, 'assets/input-bar.css'), 'utf8'));
+  const bubblesCss = stripCss(fs.readFileSync(path.join(themeDir, 'assets/bubbles.css'), 'utf8'));
+  const avatarCompactCss = stripCss(fs.readFileSync(path.join(themeDir, 'assets/avatar-compact.css'), 'utf8'));
+  const qqJs = fs.readFileSync(path.join(themeDir, 'renderer/qq.js'), 'utf8');
+
+  assert(!/body\[data-ll-font\]\s+\*/.test(markdownCss), 'markdown.css must not match every element via * for font-family');
+  assert(!/#app\s*>\s*\*/.test(motionCss), 'motion.css must not evaluate #app > * in the main window');
+  assert(!/\.liuli-embedded\s*>\s*\*/.test(motionCss), 'motion.css must not keep .liuli-embedded > * in the main window');
+  assert(!/\.msg-content-container\s*>\s*:not\(\.user-name\)/.test(bubblesCss), 'bubbles.css must not keep .msg-content-container > :not(.user-name)');
+  assert(!/\.container--personalization\)\s*:is\(\.text-element,\s*\.text-normal\)/.test(bubblesCss), 'bubbles.css must split trailing :is(.text-element, .text-normal)');
+  assert(/\.chat-msg-area\s+\.ml-item\s*>\s*\.message\s*\{\s*padding-bottom:\s*0\s*!important/.test(bubblesCss), 'bubbles.css must strip native .message padding-bottom on mount');
+  assert(/:scope\[data-liuli-chat-style='tim'\]\s+\.message-container:is\(\.message-container--others,\s*\[data-liuli-side='others'\],\s*:not\(\.message-container--self\)/.test(bubblesCss), 'bubbles.css must match TIM others grid columns on mount before data-liuli-side');
+  assert(/\.ml-item\s+\.message-container\s*\{\s*box-sizing:\s*border-box;\s*min-block-size:\s*34px\s*!important/.test(avatarCompactCss), 'avatar-compact.css must reserve 34px min-block-size on mount');
+  assert(!/::view-transition-/.test(panelCss), 'panel.css must not keep global ::view-transition rules active');
+  assert(/#liuli-toast\b/.test(integrationCss), 'integration.css keeps #liuli-toast available at boot');
+  assert(!/^\s*::-webkit-scrollbar/m.test(liuliCss), 'liuli.css must scope scrollbar rules to scroll containers');
+  assert(!/\[class\*='lucky-money'\]/.test(tokensCss), 'qq-tokens.css must target concrete lucky-money classes');
+  assert(!/:is\([^)]*\)\s*\{/.test(scrollTimeCss), 'scroll-time.css must avoid trailing :is(...)');
+  assert(!/:has\(\.chat-func-bar\.liuli-expanded\)/.test(inputBarCss), 'input-bar.css must use data-liuli-func-open instead of :has()');
+
+  assert(source.includes("if (file === 'panel.css' && !hash.startsWith('#/setting')) return '';"));
+  assert(source.includes('ensurePanelStyles()'));
+  assert(source.includes('liveTranscripts'));
+  assert(source.includes('dirtyRoots'));
+  assert(qqJs.includes('byId(id)'));
+
+  const listeners = new Map();
+  let now = 1000;
+  let scheduledQueries = 0;
+  const scrollRoot = {
+    isConnected: true,
+    matches: sel => sel.includes('.chat-msg-area'),
+    closest: sel => (sel.includes('.chat-msg-area') ? scrollRoot : null),
+    querySelectorAll: () => {
+      scheduledQueries++;
+      return [];
+    },
+    style: { cssText: '', getPropertyValue: () => '', getPropertyPriority: () => '' },
+    getAttribute: () => null,
+    children: [],
+    textContent: ''
+  };
+  const ctx = {
+    WeakMap,
+    Map,
+    Set,
+    TEXT_SELECTORS: ['.text-normal'],
+    DIM_COLORS: new Set(),
+    QQ_COLOR_MAP: {},
+    elementsWithin: (root, sel) => {
+      const list = [...root.querySelectorAll(sel)];
+      if (root.matches?.(sel)) list.unshift(root);
+      return list;
+    },
+    performance: { now: () => now },
+    document: {
+      hidden: false,
+      addEventListener: (name, fn) => listeners.set(name, fn),
+      removeEventListener: () => {}
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    getComputedStyle: () => ({ color: 'rgb(255, 255, 255)' })
+  };
+  vm.createContext(ctx);
+  vm.runInContext(functionSource('createMessageColorRepair'), ctx);
+  const repair = ctx.createMessageColorRepair();
+  listeners.get('wheel')({ target: scrollRoot });
+  repair.invalidate(scrollRoot, true);
+  assert.equal(scheduledQueries, 0, 'scrolling invalidation in chat area must defer * querySelectorAll until idle');
+  now += 250;
+  repair.flush();
+  assert.equal(scheduledQueries, 1, 'idle flush must process deferred dirty roots');
+});
+
+test('运行时活跃模式 CSS 编译：展平 @scope、裁剪非当前模式规则并保留瞬态 body 状态规则', () => {
+  const snippet = [
+    'const STABLE_BODY_ATTRS = ' + source.slice(source.indexOf('[' , source.indexOf('const STABLE_BODY_ATTRS =')), source.indexOf('];', source.indexOf('const STABLE_BODY_ATTRS =')) + 2),
+    'const STABLE_BODY_ATTRS_SET = new Set(STABLE_BODY_ATTRS);',
+    functionSource('splitSelectorList'),
+    functionSource('leadingSelectorCompound'),
+    functionSource('isStableCompoundSuffix'),
+    functionSource('isStableBodyCondition'),
+    functionSource('parseThemeTemplate'),
+    functionSource('compileActiveThemeCss')
+  ].join('\n');
+
+  const noSheetCtx = {};
+  vm.createContext(noSheetCtx);
+  vm.runInContext(snippet, noSheetCtx);
+  assert.equal(
+    noSheetCtx.compileActiveThemeCss('@scope (body) { .x { color: red; } }', { matches: () => true }),
+    '@scope (body) { .x { color: red; } }',
+    'missing CSSStyleSheet must fall back to raw CSS'
+  );
+
+  function CSSStyleRule() {}
+  function CSSScopeRule() {}
+  function FakeSheet() { this.cssRules = []; }
+  FakeSheet.prototype.replaceSync = function (text) {
+    // Expect pre-parsed sentinel payload from test helper.
+    this.cssRules = text.__rules || [];
+  };
+  const ctx = { Map, Set, RegExp, CSSStyleSheet: FakeSheet };
+  vm.createContext(ctx);
+  vm.runInContext(snippet, ctx);
+
+  const mkStyle = (selectorText, cssText) => Object.assign(new CSSStyleRule(), {
+    selectorText,
+    style: { cssText },
+    cssText: `${selectorText} { ${cssText} }`
+  });
+  const mkScope = (start, children) => Object.assign(new CSSScopeRule(), {
+    start,
+    end: '',
+    cssRules: children,
+    cssText: `@scope (${start}) { ${children.map(c => c.cssText).join('\n')} }`
+  });
+
+  const payload = Object.assign(new String('fixture-css'), {
+    __rules: [
+      mkScope("body:not([data-liuli-chat-style='classic'])", [
+        mkStyle('.msg-content-container', 'border-radius: 14px;'),
+        mkStyle(":scope[data-liuli-chat-style='tg'] .row, :scope[data-liuli-chat-style='tim'] .row", 'gap: 8px;'),
+        mkStyle(":scope[data-liuli-func-open='1'] .chat-input-area", 'z-index: 40;'),
+        mkStyle("[data-liuli-other-solid] .tail", 'width: 10px;')
+      ]),
+      mkStyle("body[data-liuli-dark='0'] .bubble, body[data-liuli-dark='1'] .bubble", 'color: red;'),
+      { cssText: '@keyframes ll-spin { from { opacity: 0; } to { opacity: 1; } }' }
+    ]
+  });
+
+  const timDarkBody = {
+    matches: sel => {
+      if (sel === "body:not([data-liuli-chat-style='classic'])") return true;
+      if (sel === "body[data-liuli-chat-style='tg']") return false;
+      if (sel === "body[data-liuli-chat-style='tim']") return true;
+      if (sel === "body[data-liuli-dark='0']") return false;
+      if (sel === "body[data-liuli-dark='1']") return true;
+      throw new Error('unexpected matches call: ' + sel);
+    }
+  };
+  const compiledTim = ctx.compileActiveThemeCss(payload, timDarkBody);
+  assert(!compiledTim.includes('@scope'), 'CSSScopeRule on body must be flattened');
+  assert(compiledTim.includes('.msg-content-container { border-radius: 14px; }'));
+  assert(!compiledTim.includes("data-liuli-chat-style='tg'"), 'inactive tg selector must be pruned');
+  assert(compiledTim.includes(":is(body, .ll-sp)[data-liuli-chat-style='tim'] .row { gap: 8px; }"));
+  assert(compiledTim.includes(":is(body, .ll-sp)[data-liuli-func-open='1'] .chat-input-area { z-index: 40; }"), 'transient body attr rule must be kept');
+  assert(compiledTim.includes('[data-liuli-other-solid] .tail { width: 10px; }'), 'non-body transient rule must be kept');
+  assert(!compiledTim.includes("data-liuli-dark='0'") && compiledTim.includes("body[data-liuli-dark='1'] .bubble { color: red; }"));
+  assert(compiledTim.includes('@keyframes ll-spin'));
+
+  const classicBody = {
+    matches: sel => {
+      if (sel === "body:not([data-liuli-chat-style='classic'])") return false;
+      return sel === "body[data-liuli-dark='1']";
+    }
+  };
+  const compiledClassic = ctx.compileActiveThemeCss(payload, classicBody);
+  assert(!compiledClassic.includes('.msg-content-container'), 'classic mode must drop entire non-classic @scope');
+  assert(compiledClassic.includes('@keyframes ll-spin'));
+
+  const themeDir = path.join(__dirname, '..');
+  const bgPerf = fs.readFileSync(path.join(themeDir, 'renderer/background-performance.js'), 'utf8');
+  const swGuard = fs.readFileSync(path.join(themeDir, 'renderer/switch-motion-guard.js'), 'utf8');
+  const sidePane = fs.readFileSync(path.join(themeDir, 'renderer/side-pane-motion.js'), 'utf8');
+  const bubblesCss = fs.readFileSync(path.join(themeDir, 'assets/bubbles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert(bgPerf.includes('observer.disconnect()'), 'background-performance must disconnect observer when active');
+  assert(swGuard.includes('observer.disconnect()'), 'switch-motion-guard must only observe during pending switch');
+  assert(sidePane.includes('geometry.pane.isConnected && geometry.column.isConnected'), 'side-pane-motion must short-circuit connected geometry');
+  assert(!bubblesCss.includes('& >'), 'bubbles.css must avoid CSS nesting rules');
+
+  // 回归：经典模式外置昵称规则不得位于排除 classic 的 @scope 内。
+  const nonClassicScope = /@scope\s*\(\s*body:not\(\[data-liuli-chat-style='classic'\]\)\s*\)\s*\{/;
+  let inNonClassic = false, depth = 0, scopeDepth = -1;
+  for (const line of bubblesCss.split(/\r?\n/)) {
+    if (nonClassicScope.test(line)) { inNonClassic = true; scopeDepth = depth; }
+    else if (inNonClassic && line.includes("[data-liuli-chat-style='classic']")) {
+      assert.fail('bubbles.css classic selector found inside non-classic @scope: ' + line.trim());
+    }
+    depth += (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
+    if (inNonClassic && depth <= scopeDepth) { inNonClassic = false; scopeDepth = -1; }
+  }
+  assert(
+    bubblesCss.includes("body[data-liuli-chat-style='classic'] .message-container > .user-name,"),
+    'bubbles.css must place classic nickname grid rule outside non-classic @scope'
+  );
+
+  // 回归：syncActiveThemeCss 缓存键需区分缺失属性（null）与空值布尔属性（""）。
+  const attrs = new Map([['data-liuli-chat-style', 'tg']]);
+  const styleEl = { textContent: '' };
+  let compileCalls = 0;
+  const syncCtx = {
+    document: {
+      body: {
+        classList: { contains: () => false },
+        getAttribute: name => (attrs.has(name) ? attrs.get(name) : null),
+        matches: sel => {
+          if (sel === 'body[data-liuli-wide]') return attrs.has('data-liuli-wide');
+          if (sel === 'body[data-liuli-scroll-time]') return attrs.has('data-liuli-scroll-time');
+          return true;
+        }
+      }
+    },
+    ensureStyle: () => styleEl,
+    compileActiveThemeCss: (raw, body) => {
+      compileCalls++;
+      return (body.matches('body[data-liuli-wide]') ? 'WIDE' : 'NARROW') + '|' +
+        (body.matches('body[data-liuli-scroll-time]') ? 'CAPSULE' : 'NATIVE');
+    }
+  };
+  vm.createContext(syncCtx);
+  vm.runInContext([
+    'const STABLE_BODY_ATTRS = ' + source.slice(source.indexOf('[', source.indexOf('const STABLE_BODY_ATTRS =')), source.indexOf('];', source.indexOf('const STABLE_BODY_ATTRS =')) + 2),
+    "let rawThemeCss = 'raw';",
+    "let activeThemeCssKey = '';",
+    functionSource('syncActiveThemeCss')
+  ].join('\n'), syncCtx);
+  syncCtx.syncActiveThemeCss();
+  assert.equal(styleEl.textContent, 'NARROW|NATIVE');
+  assert.equal(compileCalls, 1);
+  // 空值布尔属性切入：从 null -> "" 必须触发重编译。
+  attrs.set('data-liuli-wide', '');
+  syncCtx.syncActiveThemeCss();
+  assert.equal(styleEl.textContent, 'WIDE|NATIVE', 'empty data-liuli-wide attribute must invalidate cache');
+  assert.equal(compileCalls, 2);
+  attrs.set('data-liuli-scroll-time', '');
+  syncCtx.syncActiveThemeCss();
+  assert.equal(styleEl.textContent, 'WIDE|CAPSULE', 'empty data-liuli-scroll-time attribute must invalidate cache');
+  assert.equal(compileCalls, 3);
+  // 再次调用且属性不变应命中缓存。
+  syncCtx.syncActiveThemeCss();
+  assert.equal(compileCalls, 3);
+  // 移除空值布尔属性：从 "" -> null 必须再次触发重编译。
+  attrs.delete('data-liuli-wide');
+  syncCtx.syncActiveThemeCss();
+  assert.equal(styleEl.textContent, 'NARROW|CAPSULE', 'removing empty data-liuli-wide must invalidate cache');
+  assert.equal(compileCalls, 4);
 });

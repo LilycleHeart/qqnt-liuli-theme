@@ -121,3 +121,28 @@ body:is([data-hash^='#/mini-fishing'], [window-name^='MiniFishing'], [data-liuli
     padding: 10px 12px;
   }
 }
+
+/* ── 轻提示（主窗与设置页共用，避免主窗提前加载整份 panel.css）── */
+#liuli-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 40px;
+  transform: translateX(-50%) translateY(10px);
+  z-index: 2147483003;
+  padding: 10px 18px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-family: 'MiSans', 'Inter', system-ui, sans-serif;
+  color: var(--ll-on-brand);
+  background: var(--ll-brand);
+  box-shadow: var(--ll-shadow-float);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 200ms,
+    transform 200ms;
+}
+#liuli-toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}

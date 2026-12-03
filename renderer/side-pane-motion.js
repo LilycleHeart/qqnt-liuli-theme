@@ -78,6 +78,7 @@
     if (round) { try { update(round); } catch (_) { abort(); } }
   });
   function trackGeometry() {
+    if (geometry && geometry.pane.isConnected && geometry.column.isConnected) return;
     const pane = document.querySelector('.aio .group-box__container');
     const column = document.querySelector('.aio .chat-msg-area')?.parentElement;
     if (!pane || !column) {

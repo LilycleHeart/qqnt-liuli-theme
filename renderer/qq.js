@@ -32,6 +32,11 @@
     if (!message) return null;
     const cached = messages.get(message);
     if (cached && !cached.isUnmounted) return cached.props.msgRecord;
+    const rowId = message.closest('.ml-item')?.id;
+    if (rowId) {
+      const fromSequence = loadedMessageSequence(message)?.byId?.(rowId);
+      if (fromSequence) return fromSequence;
+    }
     visitComponents(message, component => {
       const record = component.props?.msgRecord;
       const node = component.vnode.el;
@@ -88,7 +93,12 @@
       const id = entries[i].id;
       if (id) indices.set(id, indices.has(id) ? -1 : i);
     }
-    const sequence = { entries, neighbors(record) {
+    const sequence = { entries,
+      byId(id) {
+        const index = id ? indices.get(String(id)) : null;
+        return index != null && index >= 0 ? entries[index].record : null;
+      },
+      neighbors(record) {
       const id = record?.msgId == null ? '' : String(record.msgId);
       const index = indices.get(id);
       if (index == null || index < 0) return null;
@@ -290,11 +300,27 @@
     try { sidebarShortcutLimit(JSON.parse(localStorage.getItem('liuli-layout') || '{}').unlockSidebarShortcuts === true); }
     catch (_) { sidebarShortcutLimit(false); }
   }
+  function inIgnoredScrollScope(node) {
+    for (let el = node?.nodeType === 1 ? node : node?.parentElement; el; el = el.parentElement) {
+      const cls = el.className;
+      if (typeof cls === 'string' && cls &&
+          (cls.indexOf('ml-list') >= 0 || cls.indexOf('chat-msg-area') >= 0 ||
+           cls.indexOf('recent-contact') >= 0 || cls.indexOf('group-member') >= 0)) {
+        if (el.classList.contains('ml-list') || el.classList.contains('chat-msg-area') ||
+            el.classList.contains('recent-contact') || el.classList.contains('group-member')) return true;
+      }
+    }
+    return false;
+  }
   const shortcutObserver = new MutationObserver(records => {
     if (!shortcutsEnabled) return;
-    if (records.some(record => record.target.closest?.('.sidebar__menu, .more-menu') ||
-      [...record.addedNodes].some(node => node.nodeType === 1 &&
-        (node.matches('.sidebar__menu, .more-menu, .container-sidebar') || node.querySelector('.sidebar__menu, .more-menu'))))) scheduleShortcuts();
+    if (records.some(record => {
+      const target = record.target;
+      if (inIgnoredScrollScope(target)) return false;
+      return target?.closest?.('.sidebar__menu, .more-menu') ||
+        [...record.addedNodes].some(node => node.nodeType === 1 &&
+          (node.matches('.sidebar__menu, .more-menu, .container-sidebar') || node.querySelector('.sidebar__menu, .more-menu')));
+    })) scheduleShortcuts();
   });
   shortcutObserver.observe(document.body, { childList: true, subtree: true });
   function shortcutsStorage(event) {

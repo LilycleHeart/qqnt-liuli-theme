@@ -111,6 +111,22 @@
         body.dataset.liuliScope = scope;
         window.dispatchEvent(new Event('liuli-scope'));
       }
+      if (typeof syncActiveThemeCss === 'function') syncActiveThemeCss();
+      const auxId = 'liuli-aux-motion-style';
+      const needAuxMotion = (scope === 'aux' || scope === 'setting') && !isAv;
+      if (typeof document.getElementById === 'function' && typeof document.createElement === 'function') {
+        let auxEl = document.getElementById(auxId);
+        if (needAuxMotion) {
+          if (!auxEl) {
+            auxEl = document.createElement('style');
+            auxEl.id = auxId;
+            auxEl.textContent = 'body[data-liuli-scope]:is([data-liuli-scope="aux"],[data-liuli-scope="setting"]):not([data-liuli-av]):not([data-hash^="#/av"]) #app > *:not(.app-border){animation:liuli-fade-in 240ms ease backwards}';
+            (document.head || document.documentElement).appendChild(auxEl);
+          }
+        } else if (auxEl) {
+          auxEl.remove();
+        }
+      }
     };
     sync();
     addEventListener('liuli-route', sync);
@@ -444,12 +460,24 @@
     return llColorRepair || (llColorRepair = createMessageColorRepair());
   }
   function createMessageColorRepair(options = {}) {
-    const pending = new Set(), owned = new Map();
+    const pending = new Set(), owned = new Map(), dirtyRoots = new Set();
     let cache = new WeakMap(), timer = 0, frame = 0, quietUntil = 0, holding = 0, disposed = false;
     const selector = TEXT_SELECTORS.join(',');
     const scope = '.chat-msg-area,.recent-contact';
     const deferred = 'liuli-color-deferred';
     const stats = { reads: 0, writes: 0, flushes: 0 };
+    function isDeferredScrollRoot(element) {
+      return performance.now() < quietUntil && !!element?.closest?.(scope);
+    }
+    function drainDirtyRoots() {
+      if (!dirtyRoots.size) return;
+      const queued = [...dirtyRoots];
+      dirtyRoots.clear();
+      for (const root of queued) {
+        if (!root?.isConnected) continue;
+        invalidateNow(root, true);
+      }
+    }
     function candidates(roots) {
       const result = new Set();
       for (const root of roots) if (root?.isConnected) {
@@ -500,7 +528,7 @@
       cancelAnimationFrame(frame); frame = 0;
     }
     function schedule() {
-      if (disposed || holding || !pending.size || document.hidden) return;
+      if (disposed || holding || (!pending.size && !dirtyRoots.size) || document.hidden) return;
       clearScheduled();
       const wait = quietUntil - performance.now();
       if (wait > 0) timer = setTimeout(() => { timer = 0; flush(); }, wait);
@@ -510,6 +538,7 @@
       if (disposed || holding || document.hidden) return;
       clearScheduled();
       const writes = [], later = performance.now() < quietUntil;
+      if (force || !later) drainDirtyRoots();
       for (const [element, state] of owned) if (!element.isConnected) { restoreOwned(element, state); owned.delete(element); }
       // All computed colors are read before the first inline color write.
       for (const element of pending) {
@@ -536,11 +565,19 @@
       }
       stats.flushes++;
       options.afterWrite?.();
-      if (pending.size) schedule();
+      if (pending.size || dirtyRoots.size) schedule();
     }
     function enqueue(roots, asynchronous) {
       if (disposed) return;
-      for (const element of candidates(roots)) {
+      const defer = [];
+      const immediate = [];
+      for (const root of roots) {
+        if (!root?.isConnected) continue;
+        if (!options.legacyGate && (asynchronous || holding) && isDeferredScrollRoot(root)) defer.push(root);
+        else immediate.push(root);
+      }
+      for (const root of defer) dirtyRoots.add(root);
+      for (const element of candidates(immediate)) {
         pending.add(element);
         if (options.legacyGate) {
           if (!element.getAttribute('data-liuli-color')) mark(element, 'data-liuli-color', deferred);
@@ -548,9 +585,9 @@
         }
       }
       options.afterWrite?.();
-      if (!holding) { if (asynchronous) schedule(); else flush(); }
+      if (!holding) { if (asynchronous || dirtyRoots.size) schedule(); else flush(); }
     }
-    function invalidate(root, subtree = true) {
+    function invalidateNow(root, subtree = true) {
       if (!root?.querySelectorAll) return;
       for (const element of subtree ? elementsWithin(root, '*') : [root]) {
         const state = owned.get(element);
@@ -559,10 +596,19 @@
         if (state) releaseColor(element, state);
       }
     }
+    function invalidate(root, subtree = true) {
+      if (!root?.querySelectorAll) return;
+      if (subtree && !options.legacyGate && isDeferredScrollRoot(root)) {
+        dirtyRoots.add(root);
+        schedule();
+        return;
+      }
+      invalidateNow(root, subtree);
+    }
     function activity(event) {
       if (!event.target?.closest?.(scope)) return;
       quietUntil = performance.now() + 180;
-      if (pending.size) schedule();
+      if (pending.size || dirtyRoots.size) schedule();
     }
     function visibility() { if (document.hidden) clearScheduled(); else schedule(); }
     for (const name of ['wheel', 'touchmove', 'scroll']) document.addEventListener(name, activity, { capture: true, passive: true });
@@ -571,9 +617,10 @@
       repair(roots) { enqueue(roots, false); }, enqueue(roots) { enqueue(roots, true); }, invalidate, flush,
       batch(callback, force = false) { holding++; try { callback(); } finally { holding--; if (!holding) flush(force); } },
       get stats() { return { ...stats, pending: pending.size }; },
+      get isScrolling() { return performance.now() < quietUntil; },
       dispose() {
         if (disposed) return;
-        disposed = true; clearScheduled(); pending.clear(); cache = new WeakMap();
+        disposed = true; clearScheduled(); pending.clear(); dirtyRoots.clear(); cache = new WeakMap();
         for (const name of ['wheel', 'touchmove', 'scroll']) document.removeEventListener(name, activity, true);
         document.removeEventListener('visibilitychange', visibility);
         for (const [element, state] of owned) restoreOwned(element, state);
@@ -617,6 +664,239 @@
       (document.head || document.documentElement).appendChild(el);
     }
     return el;
+  }
+  const STABLE_BODY_ATTRS = [
+    'data-liuli-chat-style',
+    'data-liuli-avatar-position',
+    'data-liuli-tim-sender-position',
+    'data-liuli-dark',
+    'q-theme',
+    'class',
+    'data-liuli-mode',
+    'data-liuli-scope',
+    'data-hash',
+    'window-name',
+    'data-liuli-av',
+    'data-liuli-mini-fishing',
+    'data-liuli-input-layout',
+    'data-liuli-tb',
+    'data-liuli-wide',
+    'data-liuli-narrow',
+    'data-liuli-hide-message-titles',
+    'data-liuli-hide-message-identity',
+    'data-liuli-full-message-names',
+    'data-liuli-hide-image-names',
+    'data-liuli-scaled-bubbles',
+    'data-liuli-limit-bubbles',
+    'data-liuli-self-text-align',
+    'data-liuli-scroll-time',
+    'data-ll-font',
+    'data-liuli-video-wallpaper',
+    'data-liuli-menu-compact'
+  ];
+  const STABLE_BODY_ATTRS_SET = new Set(STABLE_BODY_ATTRS);
+  function splitSelectorList(selectorText) {
+    const parts = [];
+    let start = 0, depth = 0, quote = '';
+    for (let i = 0; i < selectorText.length; i++) {
+      const ch = selectorText[i];
+      if (ch === '\\') { i++; continue; }
+      if (quote) { if (ch === quote) quote = ''; continue; }
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '(' || ch === '[') depth++;
+      else if (ch === ')' || ch === ']') { if (depth > 0) depth--; }
+      else if (ch === ',' && depth === 0) {
+        const piece = selectorText.slice(start, i).trim();
+        if (piece) parts.push(piece);
+        start = i + 1;
+      }
+    }
+    const tail = selectorText.slice(start).trim();
+    if (tail) parts.push(tail);
+    return parts;
+  }
+  function leadingSelectorCompound(selector) {
+    let depth = 0, quote = '';
+    for (let i = 0; i < selector.length; i++) {
+      const ch = selector[i];
+      if (ch === '\\') { i++; continue; }
+      if (quote) { if (ch === quote) quote = ''; continue; }
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '(' || ch === '[') depth++;
+      else if (ch === ')' || ch === ']') { if (depth > 0) depth--; }
+      else if (depth === 0 && (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '>' || ch === '+' || ch === '~')) {
+        return selector.slice(0, i);
+      }
+    }
+    return selector;
+  }
+  function isStableCompoundSuffix(rest) {
+    let i = 0;
+    while (i < rest.length) {
+      const ch = rest[i];
+      if (ch === '[') {
+        let j = i + 1, quote = '';
+        while (j < rest.length) {
+          const c = rest[j];
+          if (c === '\\') { j += 2; continue; }
+          if (quote) { if (c === quote) quote = ''; j++; continue; }
+          if (c === '"' || c === "'") { quote = c; j++; continue; }
+          if (c === ']') break;
+          j++;
+        }
+        if (j >= rest.length) return false;
+        const inner = rest.slice(i + 1, j);
+        const eq = inner.search(/[~|^$*]?=/);
+        const name = (eq >= 0 ? inner.slice(0, eq) : inner).trim().toLowerCase();
+        if (!STABLE_BODY_ATTRS_SET.has(name)) return false;
+        i = j + 1;
+      } else if (ch === '.') {
+        let j = i + 1;
+        while (j < rest.length && /[a-zA-Z0-9_-]/.test(rest[j])) j++;
+        if (rest.slice(i + 1, j) !== 'q-theme-tokens-dark') return false;
+        i = j;
+      } else if (ch === ':') {
+        if (rest[i + 1] === ':') return false;
+        let j = i + 1;
+        while (j < rest.length && /[a-zA-Z-]/.test(rest[j])) j++;
+        const pseudo = rest.slice(i + 1, j).toLowerCase();
+        if (rest[j] !== '(' || (pseudo !== 'not' && pseudo !== 'is' && pseudo !== 'where')) return false;
+        let k = j + 1, depth = 1, quote = '';
+        while (k < rest.length && depth > 0) {
+          const c = rest[k];
+          if (c === '\\') { k += 2; continue; }
+          if (quote) { if (c === quote) quote = ''; k++; continue; }
+          if (c === '"' || c === "'") { quote = c; k++; continue; }
+          if (c === '(') depth++;
+          else if (c === ')') depth--;
+          k++;
+        }
+        if (depth !== 0) return false;
+        const innerArgs = splitSelectorList(rest.slice(j + 1, k - 1));
+        if (!innerArgs.length) return false;
+        for (const arg of innerArgs) {
+          const check = arg.startsWith('body') && (arg.length === 4 || '[.:'.includes(arg[4]))
+            ? arg.slice(4) : arg;
+          if (!check || !isStableCompoundSuffix(check)) return false;
+        }
+        i = k;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+  function isStableBodyCondition(compound) {
+    if (!compound.startsWith('body')) return false;
+    if (compound.length > 4 && !'[.:'.includes(compound[4])) return false;
+    return isStableCompoundSuffix(compound.slice(4));
+  }
+  function parseThemeTemplate(rawCss) {
+    const cache = (parseThemeTemplate.cache ??= new Map());
+    const cached = cache.get(rawCss);
+    if (cached) return cached;
+    if (typeof CSSStyleSheet !== 'function' || typeof CSSStyleSheet.prototype?.replaceSync !== 'function') return null;
+    let sheet;
+    try {
+      sheet = new CSSStyleSheet();
+      sheet.replaceSync(rawCss);
+    } catch {
+      return null;
+    }
+    const entries = [];
+    for (const rule of sheet.cssRules || []) {
+      const isScope = rule.constructor?.name === 'CSSScopeRule' ||
+        (typeof rule.start === 'string' && rule.cssRules);
+      if (isScope) {
+        const start = (rule.start || '').trim();
+        if (!/^body(?:[:.\[]|$)/.test(start) || rule.end) {
+          entries.push({ type: 'raw', cssText: rule.cssText });
+          continue;
+        }
+        for (const child of rule.cssRules || []) {
+          if (child.constructor?.name === 'CSSStyleRule' && !child.cssRules?.length) {
+            entries.push({
+              type: 'style',
+              scopeStart: start,
+              parts: splitSelectorList(child.selectorText),
+              bodyText: child.style.cssText
+            });
+          } else {
+            entries.push({ type: 'scopedRaw', scopeStart: start, cssText: child.cssText });
+          }
+        }
+      } else if (rule.constructor?.name === 'CSSStyleRule' && !rule.cssRules?.length) {
+        entries.push({
+          type: 'style',
+          scopeStart: '',
+          parts: splitSelectorList(rule.selectorText),
+          bodyText: rule.style.cssText
+        });
+      } else {
+        entries.push({ type: 'raw', cssText: rule.cssText });
+      }
+    }
+    cache.clear();
+    cache.set(rawCss, entries);
+    return entries;
+  }
+  function compileActiveThemeCss(rawCss, body = typeof document !== 'undefined' ? document.body : null) {
+    if (!rawCss || !body || typeof body.matches !== 'function') return rawCss;
+    const entries = parseThemeTemplate(rawCss);
+    if (!entries) return rawCss;
+    const scopeMatches = new Map();
+    const matchesBody = sel => {
+      let ok = scopeMatches.get(sel);
+      if (ok !== undefined) return ok;
+      try { ok = body.matches(sel); } catch { ok = true; }
+      scopeMatches.set(sel, ok);
+      return ok;
+    };
+    const out = [];
+    for (const entry of entries) {
+      if (entry.type === 'raw') {
+        out.push(entry.cssText);
+        continue;
+      }
+      if (entry.scopeStart && !matchesBody(entry.scopeStart)) continue;
+      if (entry.type === 'scopedRaw') {
+        out.push(`@scope (${entry.scopeStart}) { ${entry.cssText} }`);
+        continue;
+      }
+      const kept = [];
+      for (let i = 0; i < entry.parts.length; i++) {
+        let sel = entry.parts[i];
+        if (entry.scopeStart && sel.includes(':scope')) {
+          sel = sel.replace(/(^|[^a-zA-Z0-9_-]):scope(?=$|[:.\[\s>+~])/g, '$1:is(body, .ll-sp)');
+        }
+        const leading = leadingSelectorCompound(sel);
+        const norm = leading.startsWith(':is(body, .ll-sp)')
+          ? 'body' + leading.slice(':is(body, .ll-sp)'.length)
+          : leading;
+        if (isStableBodyCondition(norm) && !matchesBody(norm)) continue;
+        kept.push(sel);
+      }
+      if (kept.length) out.push(kept.join(', ') + ' { ' + entry.bodyText + ' }');
+    }
+    return out.join('\n');
+  }
+  let rawThemeCss = '';
+  let activeThemeCssKey = '';
+  function syncActiveThemeCss(force = false) {
+    const body = document.body;
+    if (!rawThemeCss || !body) return;
+    let key = body.classList?.contains('q-theme-tokens-dark') ? '1' : '0';
+    for (let i = 0; i < STABLE_BODY_ATTRS.length; i++) {
+      const attr = STABLE_BODY_ATTRS[i];
+      if (attr === 'class') continue;
+      const val = body.getAttribute(attr);
+      key += '\0' + (val === null ? '\x01' : '=' + val);
+    }
+    if (!force && key === activeThemeCssKey) return;
+    activeThemeCssKey = key;
+    const compiled = compileActiveThemeCss(rawThemeCss, body);
+    const el = ensureStyle();
+    if (el.textContent !== compiled) el.textContent = compiled;
   }
   const DEFAULT_SETTINGS = {
     blur: 18,
@@ -838,8 +1118,18 @@
 
   function syncPictureRatios(root) {
     if (llModeCfg.bubbleMaxWidth >= 100) return;
-    const pictures = [...root.querySelectorAll('.pic-element, .market-face-element')];
-    if (root.matches?.('.pic-element, .market-face-element')) pictures.unshift(root);
+    let pictures;
+    if (root?.getElementsByClassName) {
+      pictures = [];
+      if (root.classList?.contains('pic-element') || root.classList?.contains('market-face-element')) pictures.push(root);
+      const pics = root.getElementsByClassName('pic-element');
+      for (let i = 0; i < pics.length; i++) pictures.push(pics[i]);
+      const faces = root.getElementsByClassName('market-face-element');
+      for (let i = 0; i < faces.length; i++) pictures.push(faces[i]);
+    } else {
+      pictures = [...root.querySelectorAll('.pic-element, .market-face-element')];
+      if (root.matches?.('.pic-element, .market-face-element')) pictures.unshift(root);
+    }
     for (const picture of pictures) {
       const width = parseFloat(picture.style.width);
       const height = parseFloat(picture.style.height);
@@ -884,6 +1174,7 @@
     syncSelectionContrast();
     llApplyModeSettings();
     syncBubbleWidth();
+    if (typeof syncActiveThemeCss === 'function') syncActiveThemeCss();
     window.__liuliVoiceLayout?.refresh();
     if (reflowMessages) {
       moveSenderIntoBubble(document);
@@ -1138,6 +1429,8 @@
       }
       if (bar.classList.contains('liuli-expanded') === open) return;
       bar.classList.toggle('liuli-expanded', open);
+      if (open) document.body.dataset.liuliFuncOpen = '1';
+      else delete document.body.dataset.liuliFuncOpen;
       var area = document.querySelector('.chat-input-area');
       if (area) {
         if (open) area.style.setProperty('z-index', '40', 'important');
@@ -1177,6 +1470,7 @@
         if (!bar || !bar.classList.contains('liuli-expanded')) return;
         if (bar.contains(e.target) || more.contains(e.target) || emoji.contains(e.target)) return;
         bar.classList.remove('liuli-expanded');
+        delete document.body.dataset.liuliFuncOpen;
         more.dataset.open = '0';
         more.title = '更多';
         var area = document.querySelector('.chat-input-area');
@@ -1318,7 +1612,7 @@
     }
     return !!content && [...content.childNodes].every(visit) && videos > 0;
   }
-  function moveSenderIntoBubble(root) {
+  function moveSenderIntoBubble(root, precomputedTranscripts, mediaOnlyPass = false) {
     try {
       var homes = moveSenderIntoBubble.homes || (moveSenderIntoBubble.homes = new WeakMap());
       var inside = llModeCfg.chatStyle === 'tg' ||
@@ -1328,12 +1622,34 @@
       const media = '.pic-element, .video-element, .file-element, .normal-file, .ptt-element, .market-face-element, .lottie-face-element';
       const wrappers = hideMediaNames && new Set(['message-content', 'mix-message__inner', 'markdown-message__inner',
         'message-content__wrapper', 'file-message--content', 'ptt-message__inner']);
+      // Batch visibility/rect reads for voice transcripts before any DOM write inside the loop
+      // so toggling attributes or moving sender rows never forces repeated synchronous reflows.
+      const liveTranscripts = hideMediaNames
+        ? (precomputedTranscripts !== undefined ? precomputedTranscripts : (() => {
+            const nodes = root?.getElementsByClassName
+              ? root.getElementsByClassName('ptt-element__bottom-area-text')
+              : (root?.querySelectorAll ? elementsWithin(root, '.ptt-element__bottom-area-text') : []);
+            if (!nodes.length) return null;
+            const set = new WeakSet();
+            for (let k = 0; k < nodes.length; k++) {
+              const text = nodes[k];
+              if (text.textContent.trim() && getComputedStyle(text).visibility === 'visible' && text.getClientRects().length > 0) {
+                set.add(text);
+              }
+            }
+            return set;
+          })())
+        : null;
       const isMediaOnlyContent = hideMediaNames && ((content, bubble) => {
         let attachments = 0;
-        const hasTranscript = node => [...node.querySelectorAll('.ptt-element__bottom-area-text')].some(text => {
-          if (!text.textContent.trim()) return false;
-          return getComputedStyle(text).visibility === 'visible' && text.getClientRects().length > 0;
-        });
+        const hasTranscript = node => {
+          if (!liveTranscripts) return false;
+          const texts = node.getElementsByClassName('ptt-element__bottom-area-text');
+          for (let k = 0; k < texts.length; k++) {
+            if (liveTranscripts.has(texts[k])) return true;
+          }
+          return false;
+        };
         function visit(node) {
           if (node.nodeType === Node.COMMENT_NODE) return true;
           if (node.nodeType === Node.TEXT_NODE) return !node.textContent.trim();
@@ -1374,18 +1690,29 @@
       var containers = elementsWithin(root, '.message-container');
       for (var i = 0; i < containers.length; i++) {
         var mc = containers[i];
-        var bubble = mc.querySelector('.msg-content-container');
+        const byCls = typeof mc.getElementsByClassName === 'function';
+        var bubble = byCls ? mc.getElementsByClassName('msg-content-container')[0] || null : mc.querySelector('.msg-content-container');
         // QQ also renders video files without a normal bubble/content pair.
         // Inspect the whole content wrapper so captions/replies stay mixed.
-        var fileBubble = mc.querySelector('.file-message--content');
-        var directWrapper = mc.querySelector(':scope > .message-content__wrapper');
+        var fileBubble = byCls ? mc.getElementsByClassName('file-message--content')[0] || null : mc.querySelector('.file-message--content');
+        var directWrapper = null;
+        if (mc.children && typeof mc.children[Symbol.iterator] === 'function') {
+          for (const child of mc.children) {
+            if (child.classList?.contains('message-content__wrapper')) { directWrapper = child; break; }
+          }
+        } else {
+          directWrapper = mc.querySelector(':scope > .message-content__wrapper');
+        }
         var wrapper = (!bubble || hideMediaNames) && directWrapper;
-        var videoContent = bubble ? bubble.querySelector('.message-content') : wrapper || fileBubble;
-        var videoOnly = isVideoOnlyContent(videoContent);
         const mediaOnly = hideMediaNames && isMediaOnlyContent(wrapper || bubble || fileBubble, bubble);
-        if (mediaOnly !== mc.hasAttribute('data-liuli-media-only')) mc.toggleAttribute('data-liuli-media-only', mediaOnly);
-        mc.toggleAttribute('data-liuli-video-only', videoOnly);
-        if (fileBubble) fileBubble.toggleAttribute('data-liuli-video-only', videoOnly);
+        togAttr(mc, 'data-liuli-media-only', mediaOnly);
+        if (mediaOnlyPass) continue;
+        var videoContent = bubble
+          ? (typeof bubble.getElementsByClassName === 'function' ? bubble.getElementsByClassName('message-content')[0] || null : bubble.querySelector('.message-content'))
+          : wrapper || fileBubble;
+        var videoOnly = isVideoOnlyContent(videoContent);
+        togAttr(mc, 'data-liuli-video-only', videoOnly);
+        togAttr(fileBubble, 'data-liuli-video-only', videoOnly);
         const isSelf = !!(mc.classList?.contains('message-container--self') ||
           mc.classList?.contains('message-container--align-right') || bubble?.classList?.contains('container--self'));
         const isOthers = !isSelf && !!(bubble?.classList?.contains('container--others') || directWrapper);
@@ -1393,29 +1720,50 @@
         togAttr(mc, 'data-liuli-msg-row', !!directWrapper);
         const msgRow = mc.closest?.('.message');
         if (msgRow) togAttr(msgRow, 'data-liuli-msg-row', !!directWrapper);
-        togAttr(mc, 'data-liuli-has-avatar', !!mc.querySelector(':scope > .avatar-span > .message-container__avatar'));
-        const picker = mc.querySelector('.msg-picker');
+        let hasAvatar = false;
+        if (mc.children && typeof mc.children[Symbol.iterator] === 'function') {
+          for (const child of mc.children) {
+            if (!child.classList?.contains('avatar-span')) continue;
+            for (const avChild of child.children || []) {
+              if (avChild.classList?.contains('message-container__avatar')) { hasAvatar = true; break; }
+            }
+            if (hasAvatar) break;
+          }
+        } else {
+          hasAvatar = !!mc.querySelector(':scope > .avatar-span > .message-container__avatar');
+        }
+        togAttr(mc, 'data-liuli-has-avatar', hasAvatar);
+        const picker = byCls ? mc.getElementsByClassName('msg-picker')[0] || null : mc.querySelector('.msg-picker');
         togAttr(mc, 'data-liuli-picker', !!picker);
         const listItem = mc.closest?.('.ml-item');
         if (listItem) togAttr(listItem, 'data-liuli-picker-checked', !!picker?.classList?.contains('is-checked'));
-        togAttr(mc, 'data-liuli-forward', !!mc.querySelector('.forward-msg'));
+        const hasForward = byCls ? mc.getElementsByClassName('forward-msg').length > 0 : !!mc.querySelector('.forward-msg');
+        togAttr(mc, 'data-liuli-forward', hasForward);
         if (!bubble) {
           continue;
         }
         // #47：按正文结构识别纯图片，不能只认 QQ 偶尔才添加的 --pic 类。
         // 混合文字、引用或卡片消息仍保留昵称，避免隐藏发送者上下文。
-        var content = bubble.querySelector('.message-content');
+        const bubbleByCls = typeof bubble.getElementsByClassName === 'function';
+        var content = bubbleByCls ? bubble.getElementsByClassName('message-content')[0] || null : bubble.querySelector('.message-content');
         var imageOnly = isImageOnlyContent(content);
-        if (imageOnly !== bubble.hasAttribute('data-liuli-image-only')) {
-          bubble.toggleAttribute('data-liuli-image-only', imageOnly);
-        }
-        mc.toggleAttribute('data-liuli-image-only', imageOnly);
-        bubble.toggleAttribute('data-liuli-video-only', videoOnly);
-        const isCard = !!bubble.querySelector('.ark-view-message, .forward-msg');
+        togAttr(bubble, 'data-liuli-image-only', imageOnly);
+        togAttr(mc, 'data-liuli-image-only', imageOnly);
+        togAttr(bubble, 'data-liuli-video-only', videoOnly);
+        const isCard = bubbleByCls
+          ? (bubble.getElementsByClassName('ark-view-message').length > 0 || bubble.getElementsByClassName('forward-msg').length > 0)
+          : !!bubble.querySelector('.ark-view-message, .forward-msg');
         togAttr(bubble, 'data-liuli-card', isCard);
-        togAttr(bubble, 'data-liuli-non-bubble', isCard || !!bubble.querySelector(".market-face-element, [class*='lottie']"));
-        if (content) togAttr(content, 'data-liuli-has-text', !!content.querySelector('.text-element'));
-        var name = mc.querySelector('.user-name');
+        togAttr(bubble, 'data-liuli-non-bubble', isCard ||
+          (bubbleByCls && bubble.getElementsByClassName('market-face-element').length > 0) ||
+          !!bubble.querySelector(".market-face-element, [class*='lottie']"));
+        if (content) {
+          const hasText = typeof content.getElementsByClassName === 'function'
+            ? content.getElementsByClassName('text-element').length > 0
+            : !!content.querySelector('.text-element');
+          togAttr(content, 'data-liuli-has-text', hasText);
+        }
+        var name = byCls ? mc.getElementsByClassName('user-name')[0] || null : mc.querySelector('.user-name');
         if (!name) {
           togAttr(bubble, 'data-liuli-name-only-content', false);
           continue;
@@ -1442,7 +1790,7 @@
         togAttr(name, 'data-liuli-name-before', nextIsContent);
         togAttr(bubble, 'data-liuli-name-only-content', nextIsContent && !nameNext.nextElementSibling);
       }
-      if (!Array.isArray(root) && root?.querySelectorAll) {
+      if (!mediaOnlyPass && !Array.isArray(root) && root?.querySelectorAll) {
         const msgs = elementsWithin(root, '.message');
         for (let j = 0; j < msgs.length; j++) {
           const msg = msgs[j];
@@ -1861,39 +2209,41 @@
   //      (same list element, same first/last child, same child count);
   //   3. each container's self/name answer is cached per id, because the virtual
   //      list rewrites the id whenever it recycles a row.
-  const llSpeakerMemo = new WeakMap();
-  let llSpeakerList = null;
-  let llSpeakerListEl = null;
   function llRecentSpeakers() {
-    var list = llSpeakerListEl;
+    const memoMap = (llRecentSpeakers.memo ??= new WeakMap());
+    const cache = (llRecentSpeakers.listCache ??= { list: null, first: null, last: null, count: -1, containers: null });
+    var list = cache.list;
     if (!list || !list.isConnected) {
-      list = llSpeakerListEl = document.querySelector('.chat-msg-area .ml-list');
-      llSpeakerList = null;
+      list = cache.list = document.querySelector('.chat-msg-area .ml-list');
+      cache.containers = null;
     }
     var first = list ? list.firstElementChild : null;
     var last = list ? list.lastElementChild : null;
     var count = list ? list.childElementCount : -1;
-    var cached = llSpeakerList;
     var containers;
-    if (cached && cached.list === list && cached.first === first && cached.last === last && cached.count === count) {
-      containers = cached.containers;
+    if (list && cache.containers && cache.first === first && cache.last === last && cache.count === count) {
+      containers = cache.containers;
     } else {
       containers = document.querySelectorAll('.chat-msg-area .message-container');
-      llSpeakerList = { list, first, last, count, containers };
+      cache.first = first;
+      cache.last = last;
+      cache.count = count;
+      cache.containers = list ? containers : null;
     }
     var out = {},
       rank = 0;
     for (var i = containers.length - 1; i >= 0 && rank < 12 && i >= containers.length - 60; i--) {
       var mc = containers[i];
-      var memo = llSpeakerMemo.get(mc);
-      if (!memo || memo.id !== mc.id) {
+      var id = mc.closest?.('.ml-item')?.id || mc.id || '';
+      var memo = memoMap.get(mc);
+      if (!memo || memo.id !== id || (memo.av && memo.av.parentElement !== mc)) {
         var self = mc.classList.contains('message-container--self') || !!mc.querySelector('.container--self');
         var av = self ? null : mc.querySelector(':scope > .avatar-span');
-        memo = { id: mc.id, self, name: self ? '' : llNorm(av && av.getAttribute('aria-label')) };
-        llSpeakerMemo.set(mc, memo);
+        memo = { id, self, av };
+        memoMap.set(mc, memo);
       }
       if (memo.self) continue;
-      var n = memo.name;
+      var n = llNorm(memo.av && memo.av.getAttribute('aria-label'));
       if (!n || Object.prototype.hasOwnProperty.call(out, n)) continue;
       out[n] = rank++;
     }
@@ -2124,15 +2474,39 @@
       llGroupRecentPass(true);
     } catch (e) {}
   }
-  function prepareMessageLayout(roots) {
+  const messageTranscriptVisibility = new WeakMap();
+  function collectMessageTranscripts(roots, { deferRectReads = false, transcriptRoots } = {}) {
+    if (llModeCfg.hideImageNames !== true) return null;
+    let visible = null;
+    for (const root of roots) {
+      for (const text of root.getElementsByClassName('ptt-element__bottom-area-text')) {
+        if (!text.textContent.trim()) {
+          messageTranscriptVisibility.delete(text);
+          continue;
+        }
+        let shown;
+        if (deferRectReads) {
+          const message = text.closest('.message-container');
+          if (message) transcriptRoots.add(message);
+          shown = messageTranscriptVisibility.get(text) ?? !text.closest('[hidden]');
+        } else {
+          shown = getComputedStyle(text).visibility === 'visible' && text.getClientRects().length > 0;
+          messageTranscriptVisibility.set(text, shown);
+        }
+        if (shown) (visible ??= new WeakSet()).add(text);
+      }
+    }
+    return visible;
+  }
+  function prepareMessageLayout(roots, options) {
+    const transcripts = options?.transcripts !== undefined ? options.transcripts : collectMessageTranscripts(roots, options);
     for (const root of roots) {
       syncPictureRatios(root);
-      moveSenderIntoBubble(root);
+      moveSenderIntoBubble(root, transcripts);
     }
     groupMessages(roots);
   }
   function liuliMessagePass(roots) {
-    prepareMessageLayout(roots);
     window.__liuliVoiceLayout?.refresh(roots);
     for (const root of roots) {
       markQuoteRoots(root);
@@ -2359,7 +2733,7 @@
       motion.cancelEntries?.(scope);
     }
     function atTail(area) {
-      const scroller = area.querySelector('.ml-root, #ml-root, .chat-msg-area__vlist') || area;
+      const scroller = area.querySelector('#ml-root, .ml-root') || area.querySelector('.chat-msg-area__vlist') || area;
       const extent = scroller.scrollHeight - scroller.clientHeight;
       if (extent <= 4) return true;
       // QQ's message scroller is column-reverse: its live tail is scrollTop=0.
@@ -2430,6 +2804,8 @@
       if (scope && (scrolling.get(scope) || 0) > performance.now()) userScroll(event);
     }
     const observer = new MutationObserver(records => {
+      const scrollingActive = activeArea?.isConnected && isScrolling(activeArea);
+      let forwarded = null;
       for (const record of records) {
         if (record.type === 'attributes') {
           const row = record.target;
@@ -2437,7 +2813,7 @@
             cancelRow(row);
             if (row.matches('.ml-item') && row.closest('.chat-msg-area') === activeArea &&
                 !row.closest('.viewport-list__measure')) {
-              if (isScrolling(activeArea)) {
+              if (scrollingActive) {
                 remember(row, null);
                 continue;
               }
@@ -2445,12 +2821,24 @@
               if (keyOf(record) === peer) remember(row, record);
             }
           }
-        } else for (const node of record.removedNodes) if (node.nodeType === 1) {
-          if (node.matches('.ml-item,.recent-contact-item')) cancelRow(node);
-          cancelScope(node);
+        } else {
+          for (const node of record.removedNodes) if (node.nodeType === 1) {
+            if (node.matches('.ml-item,.recent-contact-item')) cancelRow(node);
+            cancelScope(node);
+          }
+          if (scrollingActive && record.target.classList?.contains('ml-list') && activeArea.contains(record.target)) {
+            for (const node of record.addedNodes) {
+              if (node.nodeType === 1 && node.id && node.classList?.contains('ml-item')) remember(node, null);
+            }
+            continue;
+          }
+          if (record.addedNodes.length) {
+            if (!forwarded) forwarded = [];
+            forwarded.push(record);
+          }
         }
       }
-      added(records);
+      if (forwarded) added(forwarded);
     });
     observer.observe(document.body, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['id', 'data-contact-id'] });
@@ -2750,6 +3138,13 @@
         st.stable = 0;
         return;
       }
+      if (llModeCfg.chatStyle !== 'classic') {
+        const mc = last.querySelector('.message-container');
+        if (mc && !mc.hasAttribute('data-liuli-msg-row')) {
+          st.stable = 0;
+          return;
+        }
+      }
       const id = String(last.id || '');
       const top = rect.top;
       if (id && id === st.sampleId && Math.abs(top - st.sampleTop) < 0.5) {
@@ -2962,14 +3357,28 @@
     document.addEventListener('pointerdown', swPointerDown, true);
 
     try {
+      const inIgnoredNoticeScope = node => {
+        for (let el = node; el; el = el.parentElement) {
+          const cls = el.className;
+          if (typeof cls === 'string' && cls &&
+              (cls.indexOf('ml-list') >= 0 || cls.indexOf('chat-msg-area') >= 0 ||
+               cls.indexOf('recent-contact') >= 0 || cls.indexOf('group-member') >= 0)) {
+            if (el.classList.contains('ml-list') || el.classList.contains('chat-msg-area') ||
+                el.classList.contains('recent-contact') || el.classList.contains('group-member')) return true;
+          }
+        }
+        return false;
+      };
       // 群公告元素可能被整块替换：靠 MutationObserver 重新绑定 ResizeObserver
       noticeMo = new MutationObserver(records => {
         // 滚动时虚拟列表行进出视口会产生大量无关记录，先过滤掉再进回调。
         // 增删两侧都要看：公告被移除时 record.target 是它的旧父节点，不在 .group-notice 内。
-        const touchesNotice = records.some(record =>
-          record.target.closest?.('.group-notice') ||
-          [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === 1 &&
-            (node.matches?.('.group-notice') || node.querySelector?.('.group-notice'))));
+        const touchesNotice = records.some(record => {
+          if (inIgnoredNoticeScope(record.target)) return false;
+          return record.target.closest?.('.group-notice') ||
+            [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === 1 &&
+              (node.matches?.('.group-notice') || node.querySelector?.('.group-notice')));
+        });
         if (!touchesNotice) return;
         try {
           if (document.hidden) return;
@@ -3015,6 +3424,12 @@
     const work = new Set();
     const addedMessages = new Set();
     const messageRoots = new Set();
+    const preparedMessageRoots = new Set();
+    const deferredTranscriptRoots = new Set();
+    const contactPaneSelector = '.contact-layout .contact-layout__right-area > div';
+    const contactPaneRoles = '.contact-layout, .contact-layout__right-area';
+    const contactPaneClass = 'liuli-contact-pane';
+    const contactPanes = new Set();
     // isThemeUi() runs on every mutation record and was the most expensive
     // closest() site in the theme (measured 4.4 ms per 3.2 s scroll). The same
     // answer comes from a manual ancestor walk that only touches `id` and the
@@ -3033,10 +3448,18 @@
     const forwardBars = new Set();
     const forwardHosts = new Set();
     let frame = 0;
+    let recentTimer = 0;
     let flushing = false;
     let needsRefresh = false;
     let measured = [];
     let disposed = false;
+    function scheduleRecentPass() {
+      if (recentTimer) clearTimeout(recentTimer);
+      recentTimer = setTimeout(() => {
+        recentTimer = 0;
+        if (!disposed && !document.hidden) llGroupRecentPass();
+      }, 150);
+    }
     const virtualScopes = '.chat-msg-area, .recent-contact, .group-member';
     const contentRows = '.ml-item, .message, .message-container, .group-user, .recent-contact-item';
     const layoutProperties = /^(?:transform|translate|rotate|scale|transform-origin|position|inset(?:-(?:block|inline)(?:-(?:start|end))?)?|top|right|bottom|left|(?:min-|max-)?(?:width|height|inline-size|block-size)|(?:margin|padding)(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?|flex(?:-(?:basis|grow|shrink|direction|wrap))?|(?:row-|column-)?gap|align-(?:items|self|content)|justify-(?:items|self|content)|order|will-change|contain|content-visibility|overflow(?:-[xy])?)$/;
@@ -3095,6 +3518,8 @@
       work.clear();
       addedMessages.clear();
       messageRoots.clear();
+      preparedMessageRoots.clear();
+      deferredTranscriptRoots.clear();
     }
     function schedule() {
       if (disposed) return;
@@ -3104,13 +3529,17 @@
       }
       if (!frame) frame = requestAnimationFrame(flush);
     }
-    const messageScopes = '.chat-msg-area, .topbar-profile, .message-container';
+    const messageScopes = '.chat-msg-area, .topbar-profile, .message-container, .message-content, .forward-msg';
     const memberScopes = '.group-member';
     const contactScopes = '.recent-contact';
     const layoutScopes = '.chat-func-bar, .sidebar__nav, .sidebar__menu, .aio-right-click-menu, .window-control-area';
     const geometryScopes = '.chat-input-area, .expression-panel';
     const descendantScopes = [structure, messageScopes, memberScopes, contactScopes, layoutScopes, geometryScopes].join(', ');
     function classify(element, descendants = false, contentChanged = true) {
+      if (!descendants && contentChanged && element.closest?.('.chat-msg-area')) {
+        work.add('messages');
+        return false;
+      }
       // Detached wrappers may still contain relevant UI; reject only subtrees with no matching descendant.
       const scan = descendants && element.querySelector(descendantScopes);
       const touches = selector => element.closest(selector) || (scan && element.querySelector(selector));
@@ -3134,10 +3563,11 @@
       const nextHosts = new Set();
       for (const bar of current) {
         const inline = bar.getAttribute('style') || '';
-        const visible = !inline.includes('display: none') && !inline.includes('display:none');
+        const host = bar.parentElement;
+        const hasMsgInput = !!host?.querySelector(':scope > .msg-input');
+        const visible = hasMsgInput && !inline.includes('display: none') && !inline.includes('display:none');
         if (visible !== bar.hasAttribute(forwardAttribute)) bar.toggleAttribute(forwardAttribute, visible);
         forwardBars.add(bar);
-        const host = bar.parentElement;
         if (host) {
           nextHosts.add(host);
           if (visible !== host.hasAttribute(forwardAttribute)) host.toggleAttribute(forwardAttribute, visible);
@@ -3177,6 +3607,15 @@
         if (info) tog(info, 'data-liuli-has-badge', !!info.querySelector('.q-badge-num'));
       }
     }
+    function syncContactPanes() {
+      const current = new Set(document.querySelectorAll(contactPaneSelector));
+      for (const pane of contactPanes) if (!current.has(pane)) pane.classList.remove(contactPaneClass);
+      contactPanes.clear();
+      for (const pane of current) {
+        if (!pane.classList.contains(contactPaneClass)) pane.classList.add(contactPaneClass);
+        contactPanes.add(pane);
+      }
+    }
     function syncShellMarkers() {
       const next = new Map();
       const mark = (element, attribute) => {
@@ -3205,19 +3644,57 @@
         for (const attribute of attributes) element.toggleAttribute(attribute, true);
         shellMarkers.set(element, attributes);
       }
+      if (typeof syncActiveThemeCss === 'function') syncActiveThemeCss();
     }
+    const inChatMsgArea = node => {
+      for (let el = node; el; el = el.parentElement) {
+        const cls = el.className;
+        if (typeof cls === 'string' && cls && cls.indexOf('chat-msg-area') >= 0 && el.classList.contains('chat-msg-area')) return true;
+      }
+      return false;
+    };
+    const messageLayoutRoot = element => element.closest('.ml-item') || element.closest('.message-container');
+    const transcriptOptions = { deferRectReads: true, transcriptRoots: deferredTranscriptRoots };
     const observer = new MutationObserver(records => {
       if (disposed) return;
       if (document.hidden) {
         deferHidden();
         return;
       }
-      const childRecords = records.filter(record => record.type === 'childList');
+      const memberChildRecords = [];
+      const earlyRoots = new Set();
+      const stageMessageLayout = (element, added = false) => {
+        if (!element.isConnected) return false;
+        const row = messageLayoutRoot(element);
+        if (row) {
+          if (!inChatMsgArea(row)) return false;
+          earlyRoots.add(row);
+          return true;
+        }
+        if (added && element.firstElementChild && element.querySelector('.ml-item, .message-container') &&
+            (inChatMsgArea(element) || element.querySelector('.chat-msg-area'))) {
+          earlyRoots.add(element);
+        }
+        return false;
+      };
+      const checkTranscriptVisibility = target => {
+        if (llModeCfg.hideImageNames !== true || !inChatMsgArea(target)) return false;
+        if (target.closest('.ptt-message, .ptt-message__container, .ptt-element') ||
+            target.getElementsByClassName('ptt-element__bottom-area-text').length) {
+          if (messageLayoutRoot(target)) return true;
+          collectMessageTranscripts([target], transcriptOptions);
+        }
+        return false;
+      };
       let forwardChanged = false;
       let shellChanged = false;
       for (const record of records) {
         const target = elementOf(record.target);
         if (isThemeUi(target)) continue;
+        if (record.type === 'childList' && record.addedNodes.length &&
+            !target.classList?.contains('ml-list') && !inChatMsgArea(target)) {
+          memberChildRecords.push(record);
+        }
         if (!shellChanged && record.type === 'attributes' && record.attributeName === 'class') {
           const before = record.oldValue || '';
           const after = target.getAttribute('class') || '';
@@ -3238,22 +3715,30 @@
         }
         let contentChanged = true;
         if (record.type === 'attributes') {
-          if (record.attributeName === 'hidden' &&
-              !(llModeCfg.hideImageNames === true && target.closest('.ptt-message, .ptt-message__container, .ptt-element')))
-            continue;
           if (
             target === document.body ||
             record.oldValue === target.getAttribute(record.attributeName)
           )
             continue;
+          if (record.attributeName === 'hidden' && !checkTranscriptVisibility(target)) continue;
           if (record.attributeName === 'class') {
+            if (contactPanes.has(target) && !target.classList.contains(contactPaneClass)) work.add('contactPanes');
             if (nativeClasses(record.oldValue) === nativeClasses(target.getAttribute('class')))
               continue;
+            if (target.matches(contactPaneRoles) || /(?:^|\s)contact-layout(?:__right-area)?(?:\s|$)/.test(record.oldValue || '')) {
+              work.add('contactPanes');
+            }
             // Virtual wrappers toggle presentation classes while scrolling. Keep
             // actual row/scope identity changes observable, including recycled rows.
             if (!target.matches(virtualScopes) && isVirtualContainer(target) &&
-                containerRoles(record.oldValue) === containerRoles(target.getAttribute('class')))
+                containerRoles(record.oldValue) === containerRoles(target.getAttribute('class'))) {
+              checkTranscriptVisibility(target);
               continue;
+            }
+            if (target.classList.contains('chat-msg-area') && !/(?:^|\s)chat-msg-area(?:\s|$)/.test(record.oldValue || '')) {
+              stageMessageLayout(target, true);
+            }
+            if (llModeCfg.hideImageNames === true && !messageLayoutRoot(target)) checkTranscriptVisibility(target);
           } else if (record.attributeName === 'style') {
             const properties = changedStyleProperties(record, target);
             if (!properties.length) continue;
@@ -3262,19 +3747,58 @@
               continue;
             // Inline style alone normally cannot change message content. Voice
             // transcription can be revealed by toggling its native container.
-            contentChanged = llModeCfg.hideImageNames === true &&
-              properties.some(name => name === 'display' || name === 'visibility') &&
-              !!target.closest('.ptt-message, .ptt-message__container, .ptt-element');
+            contentChanged = (properties.some(name => name === 'display' || name === 'visibility') &&
+              checkTranscriptVisibility(target)) ||
+              (target.matches('.pic-element, .market-face-element') &&
+                properties.some(name => name === 'width' || name === 'height'));
           }
         }
         if (record.type === 'childList') {
+          if (target.classList?.contains('ml-list')) {
+            work.add('messages');
+            const nodes = [...record.addedNodes, ...record.removedNodes];
+            if (!nodes.some(node => node.nodeType === Node.TEXT_NODE || !isThemeUi(elementOf(node)))) continue;
+            for (const node of record.addedNodes) {
+              const element = elementOf(node);
+              if (isThemeUi(element) || !element.isConnected) continue;
+              colors.invalidate(element);
+              roots.add(element);
+              stageMessageLayout(element, true);
+              if (element.classList?.contains('ml-item')) addedMessages.add(element);
+              else for (const message of elementsWithin(element, '.ml-item')) addedMessages.add(message);
+            }
+            if (record.removedNodes.length) {
+              if (!target.firstElementChild) earlyRoots.add(target);
+              for (const [sibling, direction] of [
+                [record.previousSibling, 'previousElementSibling'],
+                [record.nextSibling, 'nextElementSibling']
+              ]) {
+                const nodeDirection = direction === 'previousElementSibling' ? 'previousSibling' : 'nextSibling';
+                for (let current = sibling?.nodeType === Node.ELEMENT_NODE ? sibling : sibling?.[nodeDirection];
+                  current; current = current[direction]) {
+                  if (current.nodeType !== Node.ELEMENT_NODE) continue;
+                  const row = current.matches('.ml-item') ? current : current.closest('.ml-item') ||
+                    (current.querySelector('.message-container') ? current : null);
+                  if (!row) continue;
+                  stageMessageLayout(row, true);
+                  break;
+                }
+              }
+            }
+            continue;
+          }
           const nodes = [...record.addedNodes, ...record.removedNodes];
           // Removed text nodes have no parent; their mutation target still identifies the row.
           if (!nodes.some(node => node.nodeType === Node.TEXT_NODE || !isThemeUi(elementOf(node)))) continue;
           colors.invalidate(target, false);
           if (!record.addedNodes.length && ((!target.children.length && target.textContent.trim()) || target.matches(TEXT_SELECTORS.join(',')))) roots.add(target);
+          if (target.classList.contains('contact-layout__right-area')) work.add('contactPanes');
+          const chatTarget = inChatMsgArea(target);
           for (const node of nodes) {
             if (node.nodeType !== Node.ELEMENT_NODE || isThemeUi(node)) continue;
+            if (!chatTarget && !work.has('contactPanes') && (node.matches(contactPaneRoles) || node.querySelector(contactPaneRoles))) {
+              work.add('contactPanes');
+            }
             if (classify(node, true)) {
               forwardChanged = true;
               if (!shellChanged && (node.matches(shellSelector) || node.querySelector(shellSelector))) shellChanged = true;
@@ -3285,10 +3809,12 @@
             if (isThemeUi(element) || !element.isConnected) continue;
             colors.invalidate(element);
             roots.add(element);
-            for (const message of elementsWithin(element, '.ml-item')) addedMessages.add(message);
+            stageMessageLayout(element, true);
+            const hasRow = element.classList?.contains('ml-item');
+            if (hasRow) addedMessages.add(element);
+            else for (const message of elementsWithin(element, '.ml-item')) addedMessages.add(message);
           }
-          if (record.removedNodes.length && target.closest('.chat-msg-area')) {
-            if (target.closest('.ml-item, .message-container') || (target.matches('.ml-list') && !target.firstElementChild)) messageRoots.add(target);
+          if (record.removedNodes.length && chatTarget && !stageMessageLayout(target)) {
             for (const [sibling, direction] of [
               [record.previousSibling, 'previousElementSibling'],
               [record.nextSibling, 'nextElementSibling']
@@ -3300,7 +3826,7 @@
                 const row = current.matches('.ml-item') ? current : current.closest('.ml-item') ||
                   (current.querySelector('.message-container') ? current : null);
                 if (!row) continue;
-                roots.add(row);
+                stageMessageLayout(row, true);
                 break;
               }
             }
@@ -3308,15 +3834,26 @@
         } else {
           if (record.type === 'characterData' || ['style', 'class', 'id'].includes(record.attributeName)) colors.invalidate(target);
           roots.add(target);
+          if (contentChanged) stageMessageLayout(target);
         }
         classify(target, false, contentChanged);
       }
+      if (earlyRoots.size) {
+        const changedRows = topLevelRoots([...earlyRoots]);
+        prepareMessageLayout(changedRows, transcriptOptions);
+        for (const root of changedRows) {
+          messageRoots.add(root);
+          preparedMessageRoots.add(root);
+        }
+        work.add('messages');
+        observer.takeRecords();
+      }
       if (shellChanged) syncShellMarkers();
-      if (childRecords.length) {
-        try { llMembersArrived(childRecords); } catch (e) {}
+      if (memberChildRecords.length) {
+        try { llMembersArrived(memberChildRecords); } catch (e) {}
       }
       if (forwardChanged) syncForwardBars();
-      if (roots.size || work.size) schedule();
+      if (roots.size || work.size || deferredTranscriptRoots.size) schedule();
     });
     const resize = new ResizeObserver(() => onGeometry());
     function bindGeometry() {
@@ -3345,11 +3882,29 @@
       messageRoots.clear();
       const added = [...addedMessages];
       addedMessages.clear();
+      const prepared = new Set(preparedMessageRoots);
+      preparedMessageRoots.clear();
       try {
+        const msgRoots = pending.has('messages') ? topLevelRoots([
+          ...changedMessages,
+          ...changed.filter(root => !inChatMsgArea(root)).map(root => messageLayoutRoot(root) || root)
+        ]) : [];
+        const unprepared = msgRoots.filter(root => !prepared.has(root));
+        const transcriptReadRoots = deferredTranscriptRoots.size ? topLevelRoots([...unprepared, ...deferredTranscriptRoots]) : unprepared;
+        // Reading all transcript geometry together here keeps it ahead of this
+        // frame's style, attribute and sender writes.
+        const transcripts = collectMessageTranscripts(transcriptReadRoots);
+        if (deferredTranscriptRoots.size) {
+          const unpreparedSet = new Set(unprepared);
+          for (const root of transcriptReadRoots) {
+            if (!unpreparedSet.has(root)) moveSenderIntoBubble(root, transcripts, true);
+          }
+          deferredTranscriptRoots.clear();
+        }
         // Touch only changed subtrees; discard our own synchronous DOM writes below.
         colors.batch(() => {
           for (const root of changed) {
-            applyOverrides(root);
+            if (!root.classList?.contains('ml-item') && !root.closest?.('.ml-list')) applyOverrides(root);
             fixContrast(root);
           }
         }, pending.has('structure'));
@@ -3369,15 +3924,23 @@
           keepWindowControlsVisible();
         }
         if (pending.has('messages')) {
-          // A text or attribute mutation still needs its containing message processed.
-          liuliMessagePass(topLevelRoots([...changed, ...changedMessages].map(root => root.closest('.ml-item') || root)));
+          if (unprepared.length) prepareMessageLayout(unprepared, { transcripts });
+          liuliMessagePass(msgRoots);
           llMotionPass(added);
         }
         if (pending.has('members')) llGroupMembersPass();
-        else if (pending.has('messages')) llGroupRecentPass();
+        else if (pending.has('messages')) {
+          if (colors.isScrolling) scheduleRecentPass();
+          else {
+            clearTimeout(recentTimer);
+            recentTimer = 0;
+            llGroupRecentPass();
+          }
+        }
         if (pending.has('contacts') || pending.has('structure')) {
           syncContactMarkers(pending.has('structure') ? [document.body] : changed);
         }
+        if (pending.has('contactPanes') || pending.has('structure')) syncContactPanes();
         if (pending.has('geometry') || pending.has('layout')) {
           syncBubbleWidth();
           mountInputBar();
@@ -3390,6 +3953,7 @@
     }
     function refreshPage() {
       if (disposed) return;
+      preparedMessageRoots.clear();
       syncShellMarkers();
       syncForwardBars();
       colors.invalidate(document.body);
@@ -3435,6 +3999,8 @@
       dispose() {
         if (disposed) return;
         disposed = true;
+        clearTimeout(recentTimer);
+        recentTimer = 0;
         observer.disconnect();
         resize.disconnect();
         colors.dispose();
@@ -3445,6 +4011,10 @@
         work.clear();
         addedMessages.clear();
         messageRoots.clear();
+        preparedMessageRoots.clear();
+        deferredTranscriptRoots.clear();
+        for (const pane of contactPanes) pane.classList.remove(contactPaneClass);
+        contactPanes.clear();
         for (const bar of forwardBars) bar.removeAttribute(forwardAttribute);
         forwardBars.clear();
         for (const host of forwardHosts) host.removeAttribute(forwardAttribute);
@@ -3821,6 +4391,18 @@
   }
   function markQuoteRoots(root) {
     try {
+      const target = root || document;
+      if (target !== document && (target.getElementsByClassName || target.querySelector)) {
+        const hasReplyDesc = target.getElementsByClassName
+          ? target.getElementsByClassName('reply-element').length > 0
+          : !!target.querySelector('.reply-element');
+        if (!target.classList?.contains('reply-element') &&
+            !target.closest?.('.reply-element') &&
+            !hasReplyDesc &&
+            !target.querySelector('[data-liuli-quote-root="1"]')) {
+          return;
+        }
+      }
       var all = elementsWithin(
         root,
         '.chat-msg-area :is([class*="reply"], [class*="quote"]):not([data-liuli-quote-root])'
@@ -4757,7 +5339,21 @@
       root.style.setProperty('--vt-x', (x || innerWidth / 2) + 'px');
       root.style.setProperty('--vt-y', (y || innerHeight / 2) + 'px');
       root.style.setProperty('--vt-r', Math.hypot(innerWidth, innerHeight) + 'px');
-      document.startViewTransition(run);
+      let vtStyle = document.getElementById('liuli-vt-style');
+      if (!vtStyle) {
+        vtStyle = document.createElement('style');
+        vtStyle.id = 'liuli-vt-style';
+        vtStyle.textContent =
+          '::view-transition-old(root){animation:none;z-index:1}' +
+          '::view-transition-new(root){z-index:2;animation:liuli-vt-circle 0.5s cubic-bezier(0.4,0,0.2,1) forwards}' +
+          '@keyframes liuli-vt-circle{from{clip-path:circle(0px at var(--vt-x,50%) var(--vt-y,50%))}to{clip-path:circle(var(--vt-r,150%) at var(--vt-x,50%) var(--vt-y,50%))}}' +
+          '@media (prefers-reduced-motion:reduce){::view-transition-new(root){animation:none}}';
+        (document.head || document.documentElement).appendChild(vtStyle);
+      }
+      const vt = document.startViewTransition(run);
+      const cleanup = () => vtStyle.remove();
+      if (vt?.finished?.then) vt.finished.then(cleanup, cleanup);
+      else setTimeout(cleanup, 700);
     } else {
       run();
     }
@@ -5791,6 +6387,7 @@
       const chunks = await Promise.all(
         FILES.map(async file => {
           if (file === 'settings-page.css' && !hash.startsWith('#/setting')) return '';
+          if (file === 'panel.css' && !hash.startsWith('#/setting')) return '';
           try {
             return await loadText(file);
           } catch (e) {
@@ -5799,7 +6396,8 @@
           }
         })
       );
-      ensureStyle().textContent = chunks.join('\n');
+      rawThemeCss = chunks.join('\n');
+      syncActiveThemeCss(true);
       document.body.dataset.liuliTheme = 'dsh';
       llApplyFont();
       try {
@@ -5807,6 +6405,13 @@
         if (m0 !== 'auto') document.body.dataset.liuliMode = m0;
         document.body.dataset.liuliDark = llIsDark() ? '1' : '0';
       } catch (e) {}
+      syncActiveThemeCss();
+      if (typeof MutationObserver === 'function') {
+        new MutationObserver(() => syncActiveThemeCss()).observe(document.body, {
+          attributes: true,
+          attributeFilter: STABLE_BODY_ATTRS
+        });
+      }
       const paletteReady = applyDynamicPalette().catch(e => {
         console.warn('[theme] dynamic palette failed:', e && e.message);
       });
@@ -5838,6 +6443,7 @@
       } catch (e) {
         console.warn('[theme] panel failed:', e && e.message);
       }
+      syncActiveThemeCss();
       await Promise.all([paletteReady, wallpaperReady]);
       renderWallpaper(loadWallpaperState(), 'boot-ready');
       console.log('[theme] ready in ' + (Date.now() - started) + 'ms');
@@ -5855,7 +6461,25 @@
       throw error;
     }
   })();
+  let panelCssPromise = null;
+  function ensurePanelStyles() {
+    if ((location.hash || '').startsWith('#/setting') || document.getElementById('liuli-panel-style')) {
+      return Promise.resolve();
+    }
+    return (panelCssPromise ??= loadText('panel.css').then(text => {
+      if (!document.getElementById('liuli-panel-style')) {
+        const el = document.createElement('style');
+        el.id = 'liuli-panel-style';
+        el.textContent = text;
+        (document.head || document.documentElement).appendChild(el);
+      }
+    }).catch(err => {
+      panelCssPromise = null;
+      throw err;
+    }));
+  }
   const onSettingWindowCreated = async view => {
+    await ensurePanelStyles();
     let cfg;
     try {
       cfg = await loadSettings();
@@ -5910,7 +6534,27 @@
   function llMarkdownPass(root = document.body) {
     try {
       const on = llMdEnabled();
-      const els = elementsWithin(root, '.ml-item .text-normal');
+      let els;
+      if (root && root !== document.body && root.getElementsByClassName &&
+          (root.classList?.contains('ml-item') || root.classList?.contains('message-container') || root.closest?.('.ml-item'))) {
+        const found = new Set();
+        if (root.classList?.contains('text-normal')) found.add(root);
+        const normals = root.getElementsByClassName('text-normal');
+        for (let k = 0; k < normals.length; k++) found.add(normals[k]);
+        if (root.classList?.contains('text-element') && root.closest?.('.message-container')) found.add(root);
+        const texts = root.getElementsByClassName('text-element');
+        for (let k = 0; k < texts.length; k++) {
+          if (texts[k].closest?.('.message-container')) found.add(texts[k]);
+        }
+        if (root.classList?.contains('fwd-content') && root.closest?.('.forward-msg')) found.add(root);
+        const fwds = root.getElementsByClassName('fwd-content');
+        for (let k = 0; k < fwds.length; k++) {
+          if (fwds[k].closest?.('.forward-msg')) found.add(fwds[k]);
+        }
+        els = [...found];
+      } else {
+        els = elementsWithin(root, '.ml-item .text-normal, .message-container .text-normal, .message-content .text-normal, .message-container .text-element, .forward-msg .fwd-content');
+      }
       for (let i = 0; i < els.length; i++) {
         const el = els[i];
         if (!on) {
@@ -5918,11 +6562,12 @@
             el.textContent = el.__llMdSrc;
             el.__llMdSrc = undefined;
             el.__llMdSeen = undefined;
-            const box = el.closest('.message-content');
+            const box = el.closest('.message-content, .msg-content-container, .forward-msg, .message-container') || el.parentElement;
             if (box) box.classList.remove('ll-inline-md');
           }
           continue;
         }
+        if (el.__llMdSrc === undefined && el.children && el.children.length > 0) continue;
         const text = el.textContent;
         if (el.__llMdSeen === text) continue;
         if (!LL_MD_TRIGGER.test(text)) {
@@ -5933,7 +6578,7 @@
         el.__llMdSrc = text;
         el.innerHTML = llInlineMarkdown(text);
         el.__llMdSeen = el.textContent;
-        const box = el.closest('.message-content');
+        const box = el.closest('.message-content, .msg-content-container, .forward-msg, .message-container') || el.parentElement;
         if (box) box.classList.add('ll-inline-md');
       }
     } catch (e) {}
@@ -6240,7 +6885,19 @@
         llLoadSelfUid();
         return;
       }
-      const ats = elementsWithin(root, '.ml-item .text-element--at');
+      let ats;
+      if (root?.getElementsByClassName) {
+        const list = root.getElementsByClassName('text-element--at');
+        const hasSelf = root.classList?.contains('text-element--at');
+        if (!list.length && !hasSelf) return;
+        ats = [];
+        if (hasSelf && root.closest?.('.ml-item')) ats.push(root);
+        for (let k = 0; k < list.length; k++) {
+          if (list[k].closest?.('.ml-item')) ats.push(list[k]);
+        }
+      } else {
+        ats = elementsWithin(root, '.ml-item .text-element--at');
+      }
       for (let i = 0; i < ats.length; i++) {
         const at = ats[i];
         const holder = at.closest('[data-element-id]');
@@ -6313,6 +6970,7 @@
     if (!name) {
       b.style.removeProperty('--ll-font');
       delete b.dataset.llFont;
+      if (typeof syncActiveThemeCss === 'function') syncActiveThemeCss();
       return;
     }
     b.style.setProperty(
@@ -6320,6 +6978,7 @@
       '"' + name + '", "MiSans", "Microsoft YaHei UI", system-ui, sans-serif, "Segoe UI Emoji"'
     );
     b.dataset.llFont = '1';
+    if (typeof syncActiveThemeCss === 'function') syncActiveThemeCss();
   }
   window.addEventListener('storage', e => {
     if (e.key === LL_FONT_KEY) llApplyFont();

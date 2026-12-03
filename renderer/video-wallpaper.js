@@ -2,15 +2,22 @@
  * 不把大视频编码进 localStorage，也不向页面开放任意文件路径能力。 */
 (() => {
   'use strict';
+  window.LiuliVideoWallpaper?.dispose?.();
   const DB_NAME = 'liuli-wallpaper-media';
   const STORE = 'videos';
   const LIMIT = 100 * 1024 * 1024;
+  const SCROLL_IDLE_MS = 220;
+  const CHAT_SCROLLERS = '.chat-msg-area, .chat-msg-area :is(#ml-root, .ml-root, .chat-msg-area__vlist, .ml-list, .q-scroll-view)';
+  const listeners = new AbortController();
+  const { signal } = listeners;
   let layer = null;
   let objectUrl = '';
   let activeId = '';
   let serial = 0;
   let current = null;
   let pageSuspended = false;
+  let scrollPausedUntil = 0;
+  let scrollTimer = 0;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
   function database() {
@@ -103,7 +110,9 @@
   }
   function dispose() {
     serial++;
+    clearScrollPause();
     if (layer) {
+      document.removeEventListener('scroll', onChatScroll, true);
       layer.pause();
       layer.removeAttribute('src');
       layer.load();
@@ -117,10 +126,36 @@
     activeId = '';
     document.body.removeAttribute('data-liuli-video-wallpaper');
   }
+  function clearScrollPause() {
+    clearTimeout(scrollTimer);
+    scrollTimer = 0;
+    scrollPausedUntil = 0;
+  }
+  function playbackBlocked() {
+    return pageSuspended || document.hidden || reduced.matches || window.__liuliBackgroundPerformance?.suspended;
+  }
   function playback() {
     if (!layer) return;
-    if (document.hidden || reduced.matches) layer.pause();
-    else layer.play().catch(() => { /* 自动播放被拒绝时保留首帧，用户操作后重试。 */ });
+    if (playbackBlocked()) {
+      if (!layer.paused) layer.pause();
+      return;
+    }
+    if (scrollPausedUntil > performance.now()) return;
+    if (scrollPausedUntil) clearScrollPause();
+    if (layer.paused && current?.kind === 'video' && current.videoId === activeId) {
+      layer.play().catch(() => { /* 自动播放被拒绝时保留首帧，用户操作后重试。 */ });
+    }
+  }
+  function onChatScroll(event) {
+    if (!event.isTrusted || !event.target.matches?.(CHAT_SCROLLERS) || playbackBlocked()) return;
+    if (!scrollPausedUntil && layer.paused) return;
+    scrollPausedUntil = performance.now() + SCROLL_IDLE_MS;
+    if (!layer.paused) layer.pause();
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+      clearScrollPause();
+      playback();
+    }, SCROLL_IDLE_MS);
   }
   async function apply(state) {
     current = state;
@@ -145,6 +180,7 @@
     const host = document.createElement('div');
     host.id = 'liuli-video-layer';
     host.setAttribute('aria-hidden', 'true');
+    host.style.cssText = 'position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;';
     const video = document.createElement('video');
     video.id = 'liuli-video-wallpaper';
     video.setAttribute('aria-hidden', 'true');
@@ -168,19 +204,31 @@
     });
     host.appendChild(video);
     app.prepend(host);
+    document.addEventListener('scroll', onChatScroll, { capture: true, passive: true, signal });
     playback();
   }
-  document.addEventListener('visibilitychange', playback);
-  document.addEventListener('pointerdown', playback, { passive: true });
-  reduced.addEventListener('change', () => apply(current).catch(console.warn));
+  document.addEventListener('visibilitychange', playback, { signal });
+  document.addEventListener('pointerdown', playback, { passive: true, signal });
+  reduced.addEventListener('change', () => apply(current).catch(console.warn), { signal });
   window.addEventListener('pagehide', () => {
     pageSuspended = true;
     dispose();
-  });
+  }, { signal });
   // BFCache 会保留 JS 和当前配置，但 pagehide 已释放 Blob URL；恢复时要重建媒体层。
   window.addEventListener('pageshow', () => {
     pageSuspended = false;
     apply(current).catch(console.warn);
-  });
-  window.LiuliVideoWallpaper = { importFile, remove, clearAll, apply, clear: () => { current = null; dispose(); } };
+  }, { signal });
+  const api = {
+    importFile, remove, clearAll, apply,
+    ownsVideo: video => layer === video,
+    syncPlayback: playback,
+    clear() { current = null; dispose(); },
+    dispose() {
+      listeners.abort();
+      api.clear();
+      if (window.LiuliVideoWallpaper === api) delete window.LiuliVideoWallpaper;
+    }
+  };
+  window.LiuliVideoWallpaper = api;
 })();

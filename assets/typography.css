@@ -60,12 +60,10 @@
  * 在 600px 宽的 .setting-main 里全部被压缩，.label / .tips 只剩 14~24px 宽，
  * 文字被挤成竖排单字（用户反馈的「截断和文字排版」问题）。
  * 设置页的容器用 :not(.setting-main *) 排除掉，只保留聊天区的分隔线。 */
-:not(.setting-main *) > [class*='new-msg']:not([class*='new-msg__']):not(.new-msg-indicator),
-:not(.setting-main *) > [class*='newMsg'],
-:not(.setting-main *) > [class*='newmsg'],
-.chat-msg-area__tip,
-[class*='msg-divider'],
-[class*='unread-divider'] {
+.chat-msg-area .new-msg-divider,
+.chat-msg-area .msg-divider,
+.chat-msg-area .unread-divider,
+.chat-msg-area__tip {
   display: flex !important;
   align-items: center !important;
   gap: 10px !important;
@@ -82,12 +80,12 @@
 }
 
 /* 两侧细线 */
-:not(.setting-main *) > [class*='new-msg']:not([class*='new-msg__']):not(.new-msg-indicator)::before,
-:not(.setting-main *) > [class*='new-msg']:not([class*='new-msg__']):not(.new-msg-indicator)::after,
-[class*='msg-divider']::before,
-[class*='msg-divider']::after,
-[class*='unread-divider']::before,
-[class*='unread-divider']::after {
+.chat-msg-area .new-msg-divider::before,
+.chat-msg-area .new-msg-divider::after,
+.chat-msg-area .msg-divider::before,
+.chat-msg-area .msg-divider::after,
+.chat-msg-area .unread-divider::before,
+.chat-msg-area .unread-divider::after {
   content: '' !important;
   flex: 1 1 auto !important;
   height: 1px !important;
@@ -102,8 +100,8 @@
 }
 
 /* QQNT 新消息提示的直接子元素为文字 span 和装饰 div，细节由 details.css 覆盖。 */
-.new-msg-indicator > span,
-.new-msg-indicator > div {
+.chat-msg-area .new-msg-indicator > span,
+.chat-msg-area .new-msg-indicator > div {
   flex: 0 0 auto !important;
   padding: 3px 12px !important;
   border-radius: 999px !important;
@@ -131,7 +129,7 @@
 
 /* 会话列表：名字强调、摘要退后 */
 .recent-contact-item .contact-name,
-.recent-contact-item [class*='contact-name'],
+.recent-contact-item .contact-name__text,
 .recent-contact-item .item__title {
   font-size: 14px !important;
   font-weight: 500 !important;
@@ -142,7 +140,7 @@
 
 .recent-contact-item .summary-main,
 .recent-contact-item .item__summary,
-.recent-contact-item [class*='summary'] {
+.recent-contact-item .recent-contact-summary {
   font-size: 12px !important;
   font-weight: 400 !important;
   line-height: 16px !important;
@@ -152,7 +150,8 @@
 
 /* 时间戳：更弱，等宽数字避免跳动 */
 .recent-contact-item .secondary-info,
-.recent-contact-item [class*='time'] {
+.recent-contact-item .item-time,
+.recent-contact-item .recent-contact-time {
   font-size: 11px !important;
   font-weight: 400 !important;
   letter-spacing: 0.3px !important;
@@ -172,7 +171,7 @@
 
 /* 聊天区标题：标题级 */
 .chat-header .panel-header__title,
-.chat-header [class*='title'],
+.chat-header .title,
 .chat-header {
   font-size: 16px !important;
   font-weight: 500 !important;
@@ -214,7 +213,8 @@
 
 /* 群公告正文 */
 .group-notice,
-.group-notice [class*='content'],
+.group-notice .notice-content,
+.group-notice .content,
 .group-notice p {
   font-size: 12px !important;
   line-height: 18px !important;
@@ -235,6 +235,7 @@ body[data-liuli-hide-message-titles] .message-container .user-name .user-label,
 body[data-liuli-hide-message-titles] .message-container .user-name .group-member-label:not(.q-tag--orange, .q-tag--blue) {
   display: none !important;
 }
-body[data-liuli-hide-message-identity] .message-container .user-name .group-member-label:is(.q-tag--orange, .q-tag--blue) {
+body[data-liuli-hide-message-identity] .message-container .user-name .group-member-label.q-tag--orange,
+body[data-liuli-hide-message-identity] .message-container .user-name .group-member-label.q-tag--blue {
   display: none !important;
 }

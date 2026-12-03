@@ -21,6 +21,7 @@
   function clear() {
     pending = null;
     clearTimeout(timer);
+    observer.disconnect();
   }
   function pointerdown(event) {
     const item = event.target.closest?.('.recent-contact-item');
@@ -30,6 +31,7 @@
     clear();
     const area = document.querySelector('.chat-msg-area');
     pending = { title: title(), peer: peerKey(area), area };
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
     timer = setTimeout(clear, 1600);
   }
   function finishMessageExit(area) {
@@ -76,7 +78,6 @@
     if (area !== oldArea) finishMessageExit(area);
     clear();
   });
-  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
   window.addEventListener('pointerdown', pointerdown, { capture: true, passive: true });
   window.addEventListener('pointerdown', anchorExit, { passive: true });
   document.addEventListener('visibilitychange', clear);

@@ -48,12 +48,27 @@
   const observer = new MutationObserver(records => {
     if (document.hidden) return;
     for (const record of records) {
-      const voice = record.target.closest?.(selector);
+      const target = record.target;
+      if (target.nodeType === 1 && target.classList?.contains('ml-list')) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.classList?.contains('ptt-element')) pending.add(node);
+          else if (node.firstElementChild) {
+            const list = node.getElementsByClassName('ptt-element');
+            for (let i = 0; i < list.length; i++) pending.add(list[i]);
+          }
+        }
+        continue;
+      }
+      const voice = target.closest?.(selector);
       if (voice) pending.add(voice);
       else for (const node of record.addedNodes) {
         if (node.nodeType !== 1) continue;
-        if (node.matches(selector)) pending.add(node);
-        for (const nested of node.querySelectorAll(selector)) pending.add(nested);
+        if (node.classList?.contains('ptt-element')) pending.add(node);
+        else if (node.firstElementChild) {
+          const list = node.getElementsByClassName('ptt-element');
+          for (let i = 0; i < list.length; i++) pending.add(list[i]);
+        }
       }
     }
     if (pending.size && !frame) frame = requestAnimationFrame(flush);

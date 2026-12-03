@@ -83,9 +83,11 @@
 }
 
 /* ── 3. 时间：气泡内部右下角 ── */
-.msg-content-container [class*='msg-time'],
-.msg-content-container [class*='message-time'],
-.msg-content-container [class*='timestamp'],
+.msg-content-container .only-time,
+.msg-content-container .send-time,
+.msg-content-container .message-time,
+.msg-content-container .timestamp,
+.msg-content-container .ll-bubble-time,
 .msg-content-container .msg-time {
   display: inline-block !important;
   margin: 2px 0 0 auto !important;
@@ -102,7 +104,7 @@
 /* ── 4. 气泡内文字 ── */
 .msg-content-container .text-element,
 .msg-content-container .message-content,
-.msg-content-container > [class*='text'] {
+.msg-content-container .text-normal {
   font-size: 14px !important;
   line-height: 1.45 !important;
 }
@@ -138,8 +140,12 @@
 }
 
 /* 引用块里的名字 */
-.msg-content-container [data-liuli-quote-root='1'] [class*='name'],
-.msg-content-container [data-liuli-quote-root='1'] [class*='nick'] {
+.msg-content-container [data-liuli-quote-root='1'] .reply-info,
+.msg-content-container [data-liuli-quote-root='1'] .reply-title,
+.msg-content-container [data-liuli-quote-root='1'] .reply-name,
+.msg-content-container [data-liuli-quote-root='1'] .reply-nick,
+.msg-content-container [data-liuli-quote-root='1'] .nick,
+.msg-content-container [data-liuli-quote-root='1'] .name {
   display: block !important;
   margin: 0 0 1px 0 !important;
   padding: 0 !important;
@@ -152,8 +158,9 @@
 }
 
 /* 引用块里的摘要 */
-.msg-content-container [data-liuli-quote-root='1'] [class*='content'],
-.msg-content-container [data-liuli-quote-root='1'] [class*='summary'] {
+.msg-content-container [data-liuli-quote-root='1'] .reply-content,
+.msg-content-container [data-liuli-quote-root='1'] .mixed-container,
+.msg-content-container [data-liuli-quote-root='1'] .reply-summary {
   display: block !important;
   margin: 0 !important;
   padding: 0 !important;
@@ -166,7 +173,9 @@
 }
 
 /* 引用块里不要头像 */
-.msg-content-container [data-liuli-quote-root='1'] [class*='avatar'] {
+.msg-content-container [data-liuli-quote-root='1'] .avatar,
+.msg-content-container [data-liuli-quote-root='1'] .avatar-span,
+.msg-content-container [data-liuli-quote-root='1'] .reply-avatar {
   display: none !important;
 }
 
@@ -185,15 +194,25 @@
     transparent
   ) !important;
 }
-.msg-content-container.container--self [data-liuli-quote-root='1'] * {
+.msg-content-container.container--self [data-liuli-quote-root='1'] .reply-content,
+.msg-content-container.container--self [data-liuli-quote-root='1'] .reply-content span,
+.msg-content-container.container--self [data-liuli-quote-root='1'] .mixed-container,
+.msg-content-container.container--self [data-liuli-quote-root='1'] .mixed-container span,
+.msg-content-container.container--self [data-liuli-quote-root='1'] .reply-summary,
+.msg-content-container.container--self [data-liuli-quote-root='1'] .text-element,
+.msg-content-container.container--self [data-liuli-quote-root='1'] .text-normal {
   color: color-mix(
     in srgb,
     var(--ll-bubble-self-fg, var(--ll-on-glass)) 72%,
     transparent
   ) !important;
 }
-.msg-content-container.container--self [data-liuli-quote-root='1'] [class*='name'],
-.msg-content-container.container--self [data-liuli-quote-root='1'] [class*='nick'] {
+.msg-content-container.container--self [data-liuli-quote-root='1'] .reply-info,
+.msg-content-container.container--self [data-liuli-quote-root='1'] .reply-title,
+.msg-content-container.container--self [data-liuli-quote-root='1'] .reply-name,
+.msg-content-container.container--self [data-liuli-quote-root='1'] .reply-nick,
+.msg-content-container.container--self [data-liuli-quote-root='1'] .nick,
+.msg-content-container.container--self [data-liuli-quote-root='1'] .name {
   color: var(--ll-bubble-self-fg, var(--ll-on-glass)) !important;
   font-weight: 600 !important;
 }
@@ -316,9 +335,11 @@
  * 之前只设了 .user-name 的 color，
  * 但里面的 .group-member-label / .q-tag 有自己的颜色，会盖掉。 */
 .user-name,
-.user-name *,
+.user-name > .text-ellipsis,
+.user-name > span,
 .msg-content-container .user-name,
-.msg-content-container .user-name *,
+.msg-content-container .user-name > .text-ellipsis,
+.msg-content-container .user-name > span,
 .message-container .user-name .q-tag {
   color: var(--ll-brand) !important;
 }
@@ -369,7 +390,15 @@
 }
 
 /* 内容块占满宽度，不被 flex 压缩 */
-.msg-content-container > :not(.user-name) {
+.msg-content-container > .message-content,
+.msg-content-container > .ptt-message__inner,
+.msg-content-container > .file-element,
+.msg-content-container > .normal-file,
+.msg-content-container > .ark-view-message,
+.msg-content-container > .forward-msg,
+.msg-content-container > .markdown-message__inner,
+.msg-content-container > .reply-element,
+.msg-content-container > .text-element {
   max-width: 100% !important;
   min-width: 0 !important;
 }
@@ -514,14 +543,14 @@
   color: var(--ll-bubble-other-fg, var(--ll-on-glass)) !important;
 }
 .message-container .msg-content-container.container--others .text-element .text-link,
-.message-container .msg-content-container.container--others .text-element .text--link,
-.message-container .msg-content-container.container--others .text-element [class*='text-link'] {
+.message-container .msg-content-container.container--others .text-element .text--link {
   color: var(--ll-bubble-other-link, var(--ll-link, var(--ll-brand))) !important;
 }
 /* 自己的气泡是浅底（DSH 同款），文字用 onPrimaryContainer */
 .message-container .msg-content-container.container--self .text-element,
 .message-container .msg-content-container.container--self .text-normal,
-.message-container .msg-content-container.container--self .text-element * {
+.message-container .msg-content-container.container--self .text-element > span,
+.message-container .msg-content-container.container--self .text-element .text-normal > span {
   color: var(--ll-bubble-self-fg, var(--ll-on-glass)) !important;
 }
 
@@ -560,6 +589,9 @@
   border-radius: 16px 16px 0 16px !important;
 }
 
+} /* 非原版气泡形状 */
+
+@scope (body[data-liuli-chat-style='tg']) {
 /* ── 尾巴：只在 last / single，底部靠头像一侧 ──
  * 伪元素继承气泡底色，用 SVG 遮罩裁成 TG 的弧形尖角。 */
 .message-container .msg-content-container.container--others::before,
@@ -614,22 +646,33 @@
   left: auto !important;
   transform: scaleX(-1) !important;
 }
+} /* TG 底部尾巴 */
 
+@scope (body:not([data-liuli-chat-style='classic'])) {
 /* Set the base spacing on mount, before the group pass marks a recycled row. */
-.ml-item .message[data-liuli-msg-row] {
+.ml-item .message[data-liuli-msg-row],
+.chat-msg-area .ml-item > .message {
   padding-bottom: 0 !important;
 }
-.message-container:is([data-liuli-g], [data-liuli-msg-row], .chat-msg-area .ml-item .message > .message-container, .chat-msg-area .ml-item .message > .message-native > .message-container) {
+.message-container[data-liuli-g],
+.message-container[data-liuli-msg-row],
+.chat-msg-area .ml-item > .message > .message-container,
+.chat-msg-area .ml-item > .message > .message-native > .message-container {
   padding-top: 1px !important;
   padding-bottom: 1px !important;
   min-height: 0 !important;
 }
-.message-container:is([data-liuli-g], .chat-msg-area .ml-item .message > .message-container, .chat-msg-area .ml-item .message > .message-native > .message-container) > .message-content__wrapper {
+.message-container[data-liuli-g] > .message-content__wrapper,
+.chat-msg-area .ml-item > .message > .message-container > .message-content__wrapper,
+.chat-msg-area .ml-item > .message > .message-native > .message-container > .message-content__wrapper {
   min-height: 0 !important;
 }
 /* QQ 的空扩展插槽仍有 4px 下边距，会撑开已隐藏的 nickname 网格行。
  * 插槽有内容时保留原生间距，不影响扩展信息和真实名称。 */
-.message-container:is([data-liuli-g], [data-liuli-msg-row], .chat-msg-area .ml-item .message > .message-container, .chat-msg-area .ml-item .message > .message-native > .message-container) > .message-extra-top:empty {
+.message-container[data-liuli-g] > .message-extra-top:empty,
+.message-container[data-liuli-msg-row] > .message-extra-top:empty,
+.chat-msg-area .ml-item > .message > .message-container > .message-extra-top:empty,
+.chat-msg-area .ml-item > .message > .message-native > .message-container > .message-extra-top:empty {
   margin-bottom: 0 !important;
 }
 .message-container[data-liuli-g='first'],
@@ -942,11 +985,13 @@ body:is([data-liuli-chat-style='tg'], [data-liuli-chat-style='tim']) .message-co
 }
 /* Let the line boxes provide spacing in a two-row bubble. Preserve the
  * flex gap between content elements when the bubble has additional siblings. */
-body:is([data-liuli-chat-style='tg'], [data-liuli-chat-style='tim'][data-liuli-tim-sender-position='inside']) .message-container .msg-content-container > .user-name[data-liuli-name-before] {
+@scope (body:is([data-liuli-chat-style='tg'], [data-liuli-chat-style='tim'][data-liuli-tim-sender-position='inside'])) {
+.message-container .msg-content-container > .user-name[data-liuli-name-before] {
   margin-bottom: 0 !important;
 }
-body:is([data-liuli-chat-style='tg'], [data-liuli-chat-style='tim'][data-liuli-tim-sender-position='inside']) .message-container .msg-content-container[data-liuli-name-only-content] {
+.message-container .msg-content-container[data-liuli-name-only-content] {
   row-gap: 0 !important;
+}
 }
 body .message-container .msg-content-container > .user-name > .text-ellipsis {
   min-width: 0 !important;
@@ -955,7 +1000,9 @@ body .message-container .msg-content-container > .user-name > .text-ellipsis {
   font-size: inherit !important;
 }
 body .message-container .msg-content-container > .user-name .q-tag,
-body .message-container .msg-content-container > .user-name .q-tag * {
+body .message-container .msg-content-container > .user-name .q-tag > span,
+body .message-container .msg-content-container > .user-name .q-tag .title,
+body .message-container .msg-content-container > .user-name .q-tag__content {
   font-size: var(--ll-title-font-size, 10px) !important;
   line-height: 1.4 !important;
 }
@@ -965,6 +1012,13 @@ body .message-container .msg-content-container > .user-name .q-tag {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* TIM also hides the pseudo-element supplied by QQ's native bubble style. */
+@scope (body[data-liuli-chat-style='tim']) {
+.message-container .msg-content-container:not(#ll)::before {
+  content: none !important;
+  display: none !important;
+}
 }
 @scope (body:not([data-liuli-chat-style='classic'])) {
 /* TIM 连续消息共用靠发送者一侧的直边；单行是胶囊，多行保留相同圆角。
@@ -1012,7 +1066,7 @@ body .message-container .msg-content-container > .user-name .q-tag {
 }
 /* Preserve the full native grid for every group position, so hiding the
  * repeated name never moves the straight edge or avatar column. */
-:scope[data-liuli-chat-style='tim'] .message-container:is(.message-container--others, [data-liuli-side='others']):not(#ll) {
+:scope[data-liuli-chat-style='tim'] .message-container:is(.message-container--others, [data-liuli-side='others'], :not(.message-container--self):not(.message-container--align-right):not([data-liuli-side='self'])):not(#ll) {
   grid-template-columns: 0px 32px 14px minmax(0, 1fr) 46px 0px !important;
 }
 :scope[data-liuli-chat-style='tim'] .message-container:is(.message-container--self, .message-container--align-right, :is(.message-container--self, .message-container--align-right, [data-liuli-side='self'])):not(#ll) {
@@ -1030,10 +1084,6 @@ body .message-container .msg-content-container > .user-name .q-tag {
 :scope[data-liuli-avatar-position='top']:is([data-liuli-chat-style='tg'], [data-liuli-chat-style='tim']) .message-container > .avatar-span {
   align-self: start !important;
   transform: none !important;
-}
-:scope[data-liuli-chat-style='tim'] .message-container .msg-content-container:not(#ll)::before {
-  content: none !important;
-  display: none !important;
 }
 :scope[data-liuli-avatar-position='top'] .message-container[data-liuli-g='first'] > .avatar-span {
   display: block !important;
@@ -1084,8 +1134,11 @@ body .message-container .msg-content-container > .user-name .q-tag {
 :scope[data-liuli-other-solid][data-liuli-chat-style='tg'][data-liuli-avatar-position='top'] .msg-content-container.container--others {
   --ll-top-tail-width: 10px;
 }
-/* 经典 / TIM 的昵称回到原生 nickname 网格，不给它背景，不让长名字撑宽整行。 */
-:scope[data-liuli-chat-style]:not([data-liuli-chat-style='tg']) .message-container > .user-name {
+} /* TG / TIM 专属样式 */
+
+/* 经典 / TIM（头像外置昵称）的昵称回到原生 nickname 网格，不给它背景，不让长名字撑宽整行。 */
+body[data-liuli-chat-style='classic'] .message-container > .user-name,
+body[data-liuli-chat-style='tim']:not([data-liuli-tim-sender-position='inside']) .message-container > .user-name {
   grid-area: nickname;
   min-width: 0 !important;
   max-width: 100% !important;
@@ -1095,16 +1148,16 @@ body .message-container .msg-content-container > .user-name .q-tag {
   overflow: hidden !important;
   white-space: nowrap !important;
 }
-:scope[data-liuli-chat-style]:not([data-liuli-chat-style='tg']) .message-container > .user-name .q-tag,
-:scope[data-liuli-chat-style]:not([data-liuli-chat-style='tg']) .message-container > .user-name .q-tag * {
+body[data-liuli-chat-style]:not([data-liuli-chat-style='tg']) .message-container > .user-name .q-tag,
+body[data-liuli-chat-style]:not([data-liuli-chat-style='tg']) .message-container > .user-name .q-tag > span,
+body[data-liuli-chat-style]:not([data-liuli-chat-style='tg']) .message-container > .user-name .q-tag .title,
+body[data-liuli-chat-style]:not([data-liuli-chat-style='tg']) .message-container > .user-name .q-tag__content {
   font-size: var(--ll-title-font-size, 10px) !important;
   line-height: 1.4 !important;
 }
-:scope[data-liuli-chat-style]:not([data-liuli-chat-style='tg']) .message-container--self > .user-name {
+body[data-liuli-chat-style]:not([data-liuli-chat-style='tg']) .message-container--self > .user-name {
   display: none !important;
 }
-
-} /* TG / TIM 专属样式 */
 
 /* TIM shares sender/avatar groups across attachment types, while its text
  * corner groups remain separate. Keep the native avatar column in every row. */
@@ -1202,10 +1255,13 @@ body .message-container .msg-content-container:is(.mix-message__container--pic, 
   content: none !important;
   display: none !important;
 }
-body .message-container .msg-content-container:not(.container--personalization) :is(.text-element, .text-normal) {
+body .message-container .msg-content-container:not(.container--personalization) .text-element,
+body .message-container .msg-content-container:not(.container--personalization) .text-normal {
   color: var(--ll-chat-fg, inherit) !important;
 }
-body .message-container .msg-content-container:not(.container--personalization) :is(.text-link, .text--link, .text-element--at[data-ll-at='other']) {
+body .message-container .msg-content-container:not(.container--personalization) .text-link,
+body .message-container .msg-content-container:not(.container--personalization) .text--link,
+body .message-container .msg-content-container:not(.container--personalization) .text-element--at[data-ll-at='other'] {
   color: var(--ll-chat-link, inherit) !important;
 }
 /* Card surfaces match TG without borrowing its corner/padding layout. */
@@ -1257,10 +1313,15 @@ body .chat-msg-area .message-container .msg-content-container .forward-msg {
   background: transparent !important;
   box-shadow: none !important;
 }
-body .chat-msg-area .message-container .forward-msg :is(.fwd-title, .fwd-content, [class*='summary']) {
+body .chat-msg-area .message-container .forward-msg .fwd-title,
+body .chat-msg-area .message-container .forward-msg .fwd-content,
+body .chat-msg-area .message-container .forward-msg .fwd-summary,
+body .chat-msg-area .message-container .forward-msg .forward-summary {
   color: var(--ll-forward-fg) !important;
 }
-body .chat-msg-area .message-container .forward-msg :is(.count, [class*='footer']) {
+body .chat-msg-area .message-container .forward-msg .count,
+body .chat-msg-area .message-container .forward-msg .fwd-footer,
+body .chat-msg-area .message-container .forward-msg .forward-footer {
   color: var(--ll-forward-fg-2) !important;
 }
 /* Hide only the outer message's sender metadata. Names quoted inside the
@@ -1560,7 +1621,8 @@ body .message-container .user-name {
   column-gap: 5px !important;
   row-gap: 3px !important;
 }
-body .message-container .user-name > :is(.q-tag, .user-label):not(#ll) {
+body .message-container .user-name > .q-tag:not(#ll),
+body .message-container .user-name > .user-label:not(#ll) {
   box-sizing: border-box !important;
   flex: 0 1 auto !important;
   width: max-content !important;
@@ -1576,7 +1638,10 @@ body .message-container .user-name > :is(.q-tag, .user-label):not(#ll) {
   overflow: hidden !important;
   text-overflow: ellipsis !important;
 }
-body .message-container .user-name > :is(.q-tag, .user-label):not(#ll) > * {
+body .message-container .user-name > .q-tag:not(#ll) > span,
+body .message-container .user-name > .q-tag:not(#ll) > .title,
+body .message-container .user-name > .user-label:not(#ll) > span,
+body .message-container .user-name > .user-label:not(#ll) > .title {
   min-width: 0 !important;
   font-size: inherit !important;
   line-height: inherit !important;
@@ -1620,7 +1685,9 @@ body[data-liuli-chat-style='classic'] .message-container > .user-name > .text-el
 }
 /* Native metadata variants share opaque surfaces in every layout, whether the
  * sender row sits inside or outside its message bubble. */
-body .chat-msg-area .message-container .user-name :is(.q-tag, .user-label, .group-member-label):not(#ll) {
+body .chat-msg-area .message-container .user-name .q-tag:not(#ll),
+body .chat-msg-area .message-container .user-name .user-label:not(#ll),
+body .chat-msg-area .message-container .user-name .group-member-label:not(#ll) {
   border: none !important;
   background: var(--ll-surface-high, rgb(var(--ll-acrylic))) !important;
   color: var(--ll-on-glass) !important;
@@ -1628,7 +1695,8 @@ body .chat-msg-area .message-container .user-name :is(.q-tag, .user-label, .grou
   font-weight: 500 !important;
   text-shadow: none !important;
 }
-body[data-liuli-chat-style='classic'] .message-container > .user-name :is(.q-tag, .user-label):not(#ll) {
+body[data-liuli-chat-style='classic'] .message-container > .user-name .q-tag:not(#ll),
+body[data-liuli-chat-style='classic'] .message-container > .user-name .user-label:not(#ll) {
   border-radius: 4px !important;
 }
 body .chat-msg-area .message-container .user-name .q-tag--orange:not(#ll) {
@@ -1651,7 +1719,12 @@ body .chat-msg-area .message-container .user-name .user-label:not(#ll) {
   background: var(--ll-primary-container) !important;
   color: var(--ll-on-primary-container) !important;
 }
-body .chat-msg-area .message-container .user-name :is(.q-tag, .user-label, .group-member-label):not(#ll) > * {
+body .chat-msg-area .message-container .user-name .q-tag:not(#ll) > span,
+body .chat-msg-area .message-container .user-name .q-tag:not(#ll) > .title,
+body .chat-msg-area .message-container .user-name .user-label:not(#ll) > span,
+body .chat-msg-area .message-container .user-name .user-label:not(#ll) > .title,
+body .chat-msg-area .message-container .user-name .group-member-label:not(#ll) > span,
+body .chat-msg-area .message-container .user-name .group-member-label:not(#ll) > .title {
   background: transparent !important;
   color: inherit !important;
 }
@@ -1660,26 +1733,35 @@ body .chat-msg-area .message-container .user-name :is(.q-tag, .user-label, .grou
 body[data-liuli-self-text-align='left'] {
   --ll-self-text-align: left;
 }
-body[data-liuli-self-text-align] :is(.message-container, .message-container > .message-content__wrapper)
-  > .msg-content-container.container--self {
-  & > .message-content[data-liuli-has-text],
-  & > .markdown-message__inner,
-  & .reply-element > .reply-content,
-  & .link-info :is(.link-info__title, .link-info__desc),
-  & .forward-msg > :is(.fwd-title, .fwd-content),
-  & .normal-file .file-name,
-  & .ptt-element__bottom-area-text {
-    text-align: var(--ll-self-text-align, right) !important;
-  }
-}
-body[data-liuli-self-text-align] :is(
-  .message-container--self,
-  .message-container--align-right:not(.message-container--others)
-) {
-  & > .message-content__wrapper > .forward-msg > :is(.fwd-title, .fwd-content),
-  & > .forward-msg > :is(.fwd-title, .fwd-content),
-  & > .message-content__wrapper > .file-message--content .normal-file .file-name,
-  & > .file-message--content .normal-file .file-name {
-    text-align: var(--ll-self-text-align, right) !important;
-  }
+body[data-liuli-self-text-align] .message-container > .msg-content-container.container--self > .message-content[data-liuli-has-text],
+body[data-liuli-self-text-align] .message-container > .message-content__wrapper > .msg-content-container.container--self > .message-content[data-liuli-has-text],
+body[data-liuli-self-text-align] .message-container > .msg-content-container.container--self > .markdown-message__inner,
+body[data-liuli-self-text-align] .message-container > .message-content__wrapper > .msg-content-container.container--self > .markdown-message__inner,
+body[data-liuli-self-text-align] .message-container > .msg-content-container.container--self .reply-element > .reply-content,
+body[data-liuli-self-text-align] .message-container > .message-content__wrapper > .msg-content-container.container--self .reply-element > .reply-content,
+body[data-liuli-self-text-align] .message-container > .msg-content-container.container--self .link-info .link-info__title,
+body[data-liuli-self-text-align] .message-container > .message-content__wrapper > .msg-content-container.container--self .link-info .link-info__title,
+body[data-liuli-self-text-align] .message-container > .msg-content-container.container--self .link-info .link-info__desc,
+body[data-liuli-self-text-align] .message-container > .message-content__wrapper > .msg-content-container.container--self .link-info .link-info__desc,
+body[data-liuli-self-text-align] .message-container > .msg-content-container.container--self .forward-msg > .fwd-title,
+body[data-liuli-self-text-align] .message-container > .message-content__wrapper > .msg-content-container.container--self .forward-msg > .fwd-title,
+body[data-liuli-self-text-align] .message-container > .msg-content-container.container--self .forward-msg > .fwd-content,
+body[data-liuli-self-text-align] .message-container > .message-content__wrapper > .msg-content-container.container--self .forward-msg > .fwd-content,
+body[data-liuli-self-text-align] .message-container > .msg-content-container.container--self .normal-file .file-name,
+body[data-liuli-self-text-align] .message-container > .message-content__wrapper > .msg-content-container.container--self .normal-file .file-name,
+body[data-liuli-self-text-align] .message-container > .msg-content-container.container--self .ptt-element__bottom-area-text,
+body[data-liuli-self-text-align] .message-container > .message-content__wrapper > .msg-content-container.container--self .ptt-element__bottom-area-text,
+body[data-liuli-self-text-align] .message-container--self > .message-content__wrapper > .forward-msg > .fwd-title,
+body[data-liuli-self-text-align] .message-container--self > .message-content__wrapper > .forward-msg > .fwd-content,
+body[data-liuli-self-text-align] .message-container--self > .forward-msg > .fwd-title,
+body[data-liuli-self-text-align] .message-container--self > .forward-msg > .fwd-content,
+body[data-liuli-self-text-align] .message-container--self > .message-content__wrapper > .file-message--content .normal-file .file-name,
+body[data-liuli-self-text-align] .message-container--self > .file-message--content .normal-file .file-name,
+body[data-liuli-self-text-align] .message-container--align-right:not(.message-container--others) > .message-content__wrapper > .forward-msg > .fwd-title,
+body[data-liuli-self-text-align] .message-container--align-right:not(.message-container--others) > .message-content__wrapper > .forward-msg > .fwd-content,
+body[data-liuli-self-text-align] .message-container--align-right:not(.message-container--others) > .forward-msg > .fwd-title,
+body[data-liuli-self-text-align] .message-container--align-right:not(.message-container--others) > .forward-msg > .fwd-content,
+body[data-liuli-self-text-align] .message-container--align-right:not(.message-container--others) > .message-content__wrapper > .file-message--content .normal-file .file-name,
+body[data-liuli-self-text-align] .message-container--align-right:not(.message-container--others) > .file-message--content .normal-file .file-name {
+  text-align: var(--ll-self-text-align, right) !important;
 }

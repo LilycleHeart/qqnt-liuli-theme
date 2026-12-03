@@ -94,6 +94,8 @@
   }
 
   function automaticVideo(video) {
+    // The wallpaper owns both of its pause reasons and its playback lifecycle.
+    if (window.LiuliVideoWallpaper?.ownsVideo?.(video)) return false;
     return video.id === 'liuli-video-wallpaper' ||
       (video.muted && !userVideos.has(video) && (video.autoplay || video.loop || video.dataset.autoplay === 'true'));
   }
@@ -171,18 +173,26 @@
     pausedVideos.clear();
   }
 
+  function observeMutations() {
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ['src', 'srcset', 'data-path'] });
+  }
+
   function sync() {
     const next = document.hidden || !focused;
     if (next === suspended || disposed) return;
     suspended = next;
     document.body.toggleAttribute('data-liuli-background-idle', suspended);
+    window.LiuliVideoWallpaper?.syncPlayback?.();
     if (suspended) {
+      observeMutations();
       // One scan on the foreground/background boundary also covers existing
       // WAAPI decorations. Later mounts use animationstart and media candidates.
       pauseDecorations(document.body.getAnimations?.({ subtree: true }) || []);
       queue(document.body);
     }
     else {
+      observer.disconnect();
       clearTimeout(work); work = 0; pending.clear(); pendingAnimations.clear();
       resume();
     }
@@ -220,8 +230,6 @@
       }
     }
   });
-  observer.observe(document.body, { childList: true, subtree: true, attributes: true,
-    attributeFilter: ['src', 'srcset', 'data-path'] });
   window.addEventListener('blur', onBlur);
   window.addEventListener('focus', onFocus);
   window.addEventListener('resize', onResize);
@@ -256,6 +264,7 @@
       suspended = false;
       resume();
       document.body.removeAttribute('data-liuli-background-idle');
+      window.LiuliVideoWallpaper?.syncPlayback?.();
       style.remove();
       delete window.__liuliBackgroundPerformance;
     }

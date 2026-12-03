@@ -457,30 +457,7 @@
   .liuli-color-fields__hint { grid-column: 1 / -1; }
 }
 
-/* ── 按下效果 / 轻提示 ── */
-#liuli-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 40px;
-  transform: translateX(-50%) translateY(10px);
-  z-index: 2147483003;
-  padding: 10px 18px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-family: 'MiSans', 'Inter', system-ui, sans-serif;
-  color: var(--ll-on-brand);
-  background: var(--ll-brand);
-  box-shadow: var(--ll-shadow-float);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 200ms,
-    transform 200ms;
-}
-#liuli-toast.show {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-}
+/* #liuli-toast 已移入 integration.css，确保主窗免加载 panel.css 时轻提示仍可用 */
 
 /* ── 对话框内嵌设置内容 ── */
 .liuli-embedded {
@@ -804,28 +781,7 @@
   text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
 }
 
-/* 明暗切换：DSH 的圆形遮罩过渡 */
-::view-transition-old(root) {
-  animation: none;
-  z-index: 1;
-}
-::view-transition-new(root) {
-  z-index: 2;
-  animation: liuli-vt-circle 0.5s cubic-bezier(0.4, 0, 0.2, 1) forwards;
-}
-@keyframes liuli-vt-circle {
-  from {
-    clip-path: circle(0px at var(--vt-x, 50%) var(--vt-y, 50%));
-  }
-  to {
-    clip-path: circle(var(--vt-r, 150%) at var(--vt-x, 50%) var(--vt-y, 50%));
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-new(root) {
-    animation: none;
-  }
-}
+/* 明暗切换：::view-transition-* 遮罩改由 llApplyMode() 过渡期间临时注入，常态不留在主文档样式表里。 */
 
 /* ════════════════════════════════════════════════════════════
  * 设置页顶部页签（需求 A）
@@ -886,3 +842,14 @@
   cursor: pointer;
   flex: 0 0 auto;
 }
+
+/* ── 设置页琉璃面板入场（从 motion.css 迁入，仅随设置面板按需加载）── */
+body .liuli-embedded > * {
+  animation: liuli-pop-in 360ms var(--ll-ease) backwards;
+}
+body .liuli-embedded > :nth-child(2) { animation-delay: 20ms; }
+body .liuli-embedded > :nth-child(3) { animation-delay: 40ms; }
+body .liuli-embedded > :nth-child(4) { animation-delay: 60ms; }
+body .liuli-embedded > :nth-child(5) { animation-delay: 80ms; }
+body .liuli-embedded > :nth-child(6) { animation-delay: 100ms; }
+body .liuli-embedded > :nth-child(n+7) { animation-delay: 120ms; }

@@ -31,7 +31,7 @@
   /* ⚠️ 不要加 backdrop-filter：它会创建独立合成层，
    * 嵌在 overflow:hidden 的祖先里时整个层可能不绘制，
    * 表现就是「DOM 在、坐标对、但画面里看不见」。 */
-}  :scope:is([data-liuli-scope="main"], [data-hash^="#/chat"]) .chat-input-area:has(.chat-func-bar.liuli-expanded) {
+}  :scope[data-liuli-func-open="1"]:is([data-liuli-scope="main"], [data-hash^="#/chat"]) .chat-input-area {
   z-index: 40 !important;
 }
 

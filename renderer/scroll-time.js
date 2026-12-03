@@ -526,7 +526,7 @@
               shouldUpdate = true;
               continue;
             }
-            if ((target === area || target === scroller) && ['class', 'style'].includes(record.attributeName)) {
+            if ((target === area || target === scroller) && (record.attributeName === 'class' || record.attributeName === 'style')) {
               geometryDirty = true;
               shouldUpdate = true;
               if (record.attributeName === 'class' || styleChangesVisibility(record)) {
@@ -534,28 +534,52 @@
               }
               continue;
             }
-            const wrapper = target.matches?.('.ml-item') ? target : target.closest?.('.ml-item');
-            const row = target.matches?.('.message') ? target : wrapper?.querySelector('.message');
-            if (row && rows.has(row) && (target === row || target === wrapper) && record.attributeName === 'id') {
+            const isItem = target.classList?.contains('ml-item');
+            const isMessage = !isItem && target.classList?.contains('message');
+            if (!isItem && !isMessage) continue;
+            const row = isMessage ? target : (target.firstElementChild?.classList?.contains('message') ? target.firstElementChild : target.querySelector?.('.message'));
+            if (!row || !rows.has(row)) continue;
+            if (record.attributeName === 'id') {
               shouldUpdate = true;
-              continue;
-            }
-            if (row && rows.has(row) && (target === row || target === wrapper) &&
-                (record.attributeName === 'class' || styleChangesVisibility(record))) {
+            } else if (record.attributeName === 'class' || styleChangesVisibility(record)) {
               visibilityChanged.add(row);
               shouldUpdate = true;
             }
             continue;
           }
           if (record.type === 'childList') {
-            for (const node of [...record.addedNodes, ...record.removedNodes]) {
-              const affected = messagesWithin(node);
-              if (!affected.length) continue;
-              rowsDirty = true;
-              shouldUpdate = true;
-              for (const row of affected) pendingRows.add(row);
+            if (record.target.classList?.contains('ml-list')) {
+              for (const listNodes of [record.addedNodes, record.removedNodes]) {
+                for (let i = 0; i < listNodes.length; i++) {
+                  const node = listNodes[i];
+                  if (node?.nodeType !== 1) continue;
+                  const direct = node.firstElementChild?.classList?.contains('message') && node.childElementCount === 1
+                    ? node.firstElementChild : null;
+                  if (direct) {
+                    rowsDirty = true;
+                    shouldUpdate = true;
+                    pendingRows.add(direct);
+                    continue;
+                  }
+                  const affected = messagesWithin(node);
+                  if (!affected.length) continue;
+                  rowsDirty = true;
+                  shouldUpdate = true;
+                  for (const row of affected) pendingRows.add(row);
+                }
+              }
+              continue;
             }
-          } else if (record.type === 'characterData' && record.target.parentElement?.closest('.message')) {
+            for (const listNodes of [record.addedNodes, record.removedNodes]) {
+              for (let i = 0; i < listNodes.length; i++) {
+                const affected = messagesWithin(listNodes[i]);
+                if (!affected.length) continue;
+                rowsDirty = true;
+                shouldUpdate = true;
+                for (const row of affected) pendingRows.add(row);
+              }
+            }
+          } else if (active && record.type === 'characterData' && record.target.parentElement?.closest('.message')) {
             shouldUpdate = true;
           }
         }

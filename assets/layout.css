@@ -176,7 +176,13 @@ body:not([data-liuli-input-layout="native"])[data-liuli-scope="main"] .aio .chat
   box-shadow: var(--ll-card-shadow) !important;
   color: var(--ll-on-primary-container) !important;
 }
-.recent-contact-item--selected .item__content * {
+.recent-contact-item--selected .item__content .item-name,
+.recent-contact-item--selected .item__content .item-summary,
+.recent-contact-item--selected .item__content .recent-contact-summary,
+.recent-contact-item--selected .item__content .item-time,
+.recent-contact-item--selected .item__content .list-item__name,
+.recent-contact-item--selected .item__content .list-item__summary,
+.recent-contact-item--selected .item__content .list-item__time {
   color: inherit;
 }
 
@@ -239,11 +245,14 @@ body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .to
   flex: 0 0 24px !important;
   height: 30px !important;
 }
-body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .topbar-profile :is(.user-profile-card__nick-row, .user-profile-card__nickname, .user-profile-card__long-nick) {
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .topbar-profile .user-profile-card__nick-row,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .topbar-profile .user-profile-card__nickname,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .topbar-profile .user-profile-card__long-nick {
   min-width: 0 !important;
   max-width: 100% !important;
 }
-body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .topbar-profile :is(.profile-nickname__text, .profile_signature) {
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .topbar-profile .profile-nickname__text,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .topbar-profile .profile_signature {
   display: block !important;
   min-width: 0 !important;
   max-width: 100% !important;
@@ -255,7 +264,9 @@ body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .to
   margin-top: -5px !important;
 }
 body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .topbar-profile .user-avatar-container,
-body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .topbar-profile .user-avatar-container * {
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .topbar-profile .user-avatar-container > .avatar,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .topbar-profile .user-avatar-container > .avatar-span,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .topbar-profile .user-avatar-container > .avatar__status {
   top: auto;
 }
 /* 在线状态圆点：QQ 原生按 30px 高的头像容器算 bottom: 7px，
@@ -447,7 +458,7 @@ body[data-hash^="#/chat"]:not([data-liuli-tb="native"]) .window-title-bar > .win
   box-sizing: border-box !important;
 }
 .contact-layout .contact-layout__right-area:not(#ll),
-.contact-layout .contact-layout__right-area > *:not(#ll),
+.contact-layout__right-area > div.liuli-contact-pane:not(#ll),
 .contact-layout .contact-profile:not(#ll) {
   background: transparent !important;
   backdrop-filter: none !important;
@@ -459,7 +470,8 @@ body[data-hash^="#/chat"]:not([data-liuli-tb="native"]) .window-title-bar > .win
 /* 左右之间的竖分割线、列表里的横分割线 */
 .contact-layout > .q-divider,
 .contact-layout .contact .q-divider,
-.contact-layout .contact [class*="divider"] {
+.contact-layout .contact .divider,
+.contact-layout .contact .contact-divider {
   background: transparent !important;
   border-color: transparent !important;
 }
@@ -1030,7 +1042,8 @@ body .editor-at-panel .active:not(#ll) {
   color: var(--ll-on-primary-container) !important;
 }
 body .editor-at-panel .active:not(#ll) .item-name,
-body .editor-at-panel .active:not(#ll) .item-name * {
+body .editor-at-panel .active:not(#ll) .item-name > span,
+body .editor-at-panel .active:not(#ll) .item-name .text-ellipsis {
   color: var(--ll-on-primary-container) !important;
 }body .q-context-menu-separator {
   background: rgba(var(--ll-on-glass-rgb), 0.08) !important;
@@ -1099,7 +1112,8 @@ body .avatar.avatar-sys {
 body .avatar.avatar-sys::before {
   border: 0 !important;
 }
-body .avatar.avatar-sys :is(.q-svg-icon, svg) {
+body .avatar.avatar-sys .q-svg-icon,
+body .avatar.avatar-sys svg {
   color: var(--ll-on-brand) !important;
   fill: currentColor;
 }
@@ -1369,7 +1383,12 @@ body:not([data-liuli-input-layout="native"])[data-hash^="#/chat"] .chat-input-ar
  * 压在我们的深色材质上就看不清；选中项是 QQ 蓝 rgb(0,153,255)。
  * 统一改成主题文字色 + primaryContainer 选中态。 */
 body .sys-status-editor,
-body .sys-status-editor *:not(img):not(svg):not(use) {
+body .sys-status-editor span,
+body .sys-status-editor p,
+body .sys-status-editor button,
+body .sys-status-editor a,
+body .sys-status-editor .sys-status-option,
+body .sys-status-editor .select-area__content {
   color: var(--ll-on-glass) !important;
 }
 body .sys-status-editor .select-area__content:not(#ll) {
@@ -1389,7 +1408,8 @@ body .sys-status-editor .sys-status-option--selected:not(#ll):hover {
   background: var(--ll-primary-container) !important;
 }
 body .sys-status-editor .sys-status-option--selected,
-body .sys-status-editor .sys-status-option--selected * {
+body .sys-status-editor .sys-status-option--selected span,
+body .sys-status-editor .sys-status-option--selected p {
   color: var(--ll-on-primary-container) !important;
 }
 body .sys-status-editor .entrance-btn {
@@ -1806,7 +1826,9 @@ body .aio .side-panel textarea::placeholder {
   opacity: 1 !important;
 }
 body .aio .side-panel .field-body,
-body .aio .side-panel .field-body * {
+body .aio .side-panel .field-body span,
+body .aio .side-panel .field-body p,
+body .aio .side-panel .field-body a {
   color: var(--ll-on-glass-2) !important;
 }
 body .aio .side-panel .field-title {
@@ -1908,7 +1930,9 @@ body .q-toast-item:not(#ll) {
   backdrop-filter: none !important;
   box-shadow: var(--ll-shadow-float) !important;
 }
-body .q-toast-item:not(#ll) * {
+body .q-toast-item:not(#ll) span,
+body .q-toast-item:not(#ll) p,
+body .q-toast-item:not(#ll) svg {
   color: var(--ll-inverse-on-surface) !important;
 }
 
@@ -1950,7 +1974,12 @@ body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .em
 body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .empty-panel.empty-aio .draggable-view__container {
   -webkit-app-region: drag !important;
 }
-body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .empty-panel.empty-aio :is(a, button, input, textarea, [role="button"], [tabindex]:not([tabindex="-1"])) {
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .empty-panel.empty-aio a,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .empty-panel.empty-aio button,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .empty-panel.empty-aio input,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .empty-panel.empty-aio textarea,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .empty-panel.empty-aio [role="button"],
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .empty-panel.empty-aio [tabindex]:not([tabindex="-1"]) {
   -webkit-app-region: no-drag !important;
 }
 
@@ -2065,4 +2094,41 @@ body[data-liuli-input-layout="native"]:is([data-liuli-scope="main"], [data-hash^
   background: var(--ll-noise), rgba(var(--ll-acrylic), var(--ll-material-opacity)) !important;
   backdrop-filter: var(--ll-material-blur) !important;
   -webkit-backdrop-filter: var(--ll-material-blur) !important;
+}
+
+/* ── 群语音/视频通话状态栏：改为分体卡片，与输入卡/侧栏统一毛玻璃材质与左右对齐 ── */
+body:is([data-liuli-scope="main"], [data-hash^="#/chat"]) .chat-msg-area__tip--top .av-call-status:not(#ll) {
+  width: calc(100% - 20px) !important;
+  margin: 0 10px 8px !important;
+  padding: 0 14px 0 16px !important;
+  box-sizing: border-box !important;
+  border: var(--ll-card-border) !important;
+  border-radius: var(--ll-radius) !important;
+  background: var(--ll-card-bg) !important;
+  backdrop-filter: var(--ll-card-blur-strong) !important;
+  -webkit-backdrop-filter: var(--ll-card-blur-strong) !important;
+  box-shadow: var(--ll-card-shadow) !important;
+  color: var(--ll-on-glass) !important;
+}
+body:is([data-liuli-scope="main"], [data-hash^="#/chat"]) .chat-msg-area__tip--top .av-call-status:not(#ll) .av-call-info,
+body:is([data-liuli-scope="main"], [data-hash^="#/chat"]) .chat-msg-area__tip--top .av-call-status:not(#ll) .name-text,
+body:is([data-liuli-scope="main"], [data-hash^="#/chat"]) .chat-msg-area__tip--top .av-call-status:not(#ll) .content-text {
+  color: var(--ll-on-glass) !important;
+}
+body:is([data-liuli-scope="main"], [data-hash^="#/chat"]) .chat-msg-area__tip--top .av-call-status:not(#ll) .av-hide-btn {
+  width: 24px !important;
+  height: 24px !important;
+  border-radius: 999px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  color: var(--ll-on-glass-2) !important;
+  transition: background-color 140ms ease, color 140ms ease !important;
+}
+body:is([data-liuli-scope="main"], [data-hash^="#/chat"]) .chat-msg-area__tip--top .av-call-status:not(#ll) .av-hide-btn:hover {
+  background: rgba(var(--ll-on-glass-rgb), 0.12) !important;
+  color: var(--ll-on-glass) !important;
+}
+body:is([data-liuli-scope="main"], [data-hash^="#/chat"]) .chat-msg-area__tip--top .av-call-status:not(#ll) .av-hide-btn__icon {
+  color: inherit !important;
 }

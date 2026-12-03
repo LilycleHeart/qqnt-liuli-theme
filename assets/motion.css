@@ -206,16 +206,7 @@ body .tab-item-mask.is-active {
   animation: liuli-tab-bounce 320ms var(--ll-ease-spring) backwards;
 }
 
-/* ── 7. 设置页琉璃面板入场 ── */
-body .liuli-embedded > * {
-  animation: liuli-pop-in 360ms var(--ll-ease) backwards;
-}
-body .liuli-embedded > :nth-child(2) { animation-delay: 20ms; }
-body .liuli-embedded > :nth-child(3) { animation-delay: 40ms; }
-body .liuli-embedded > :nth-child(4) { animation-delay: 60ms; }
-body .liuli-embedded > :nth-child(5) { animation-delay: 80ms; }
-body .liuli-embedded > :nth-child(6) { animation-delay: 100ms; }
-body .liuli-embedded > :nth-child(n+7) { animation-delay: 120ms; }
+/* ── 7. 设置页琉璃面板入场：已移入 panel.css，随设置页按需加载 ── */
 
 /* ── 8. 独立窗口（群公告/状态/资料卡）内容入场 ──
  * ⚠️ 语音/视频通话窗口（#/av）必须排除（#49，2026-11-08 实测）：
@@ -226,13 +217,7 @@ body .liuli-embedded > :nth-child(n+7) { animation-delay: 120ms; }
  * #/av（scope=aux），本规则正好在通话画面首帧挂上动画，所以每次必现。
  * 这里改成 backwards（本文件第 18 行起就规定一律 backwards，不用 both），
  * 并把 #/av 明确排除，通话窗口连入场动画都不要。 */
-body[data-liuli-scope]:is([data-liuli-scope="aux"], [data-liuli-scope="setting"]):not([data-liuli-av]):not([data-hash^="#/av"]) #app > *:not(.app-border) {
-  animation: liuli-fade-in 240ms ease backwards;
-}
-/* 双保险：hash 同步（400ms 轮询）晚于首次匹配时，宁可没有入场动画也不冒这个险 */
-body:is([data-hash^="#/av"], [data-liuli-av]) #app > *:not(.app-border) {
-  animation: none !important;
-}
+/* aux / setting 入场动画改由 installRouteScope() 按需注入 #liuli-aux-motion-style，主窗不承担 #app > * 匹配开销。 */
 
 @media (prefers-reduced-motion: reduce) {
   body *, body *::before, body *::after {

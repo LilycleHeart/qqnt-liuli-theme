@@ -115,10 +115,14 @@ body:not([data-liuli-chat-style='classic']) .message-container .user-name .q-tag
   color: var(--ll-on-secondary-container) !important;
   border: none !important;
 }
-body .group-user .q-tag.q-tag--orange:not(#ll) *,
-body .group-user .q-tag.q-tag--blue:not(#ll) *,
-body:not([data-liuli-chat-style='classic']) .message-container .user-name .q-tag.q-tag--orange:not(#ll) *,
-body:not([data-liuli-chat-style='classic']) .message-container .user-name .q-tag.q-tag--blue:not(#ll) * {
+body .group-user .q-tag.q-tag--orange:not(#ll) > span,
+body .group-user .q-tag.q-tag--orange:not(#ll) .title,
+body .group-user .q-tag.q-tag--blue:not(#ll) > span,
+body .group-user .q-tag.q-tag--blue:not(#ll) .title,
+body:not([data-liuli-chat-style='classic']) .message-container .user-name .q-tag.q-tag--orange:not(#ll) > span,
+body:not([data-liuli-chat-style='classic']) .message-container .user-name .q-tag.q-tag--orange:not(#ll) .title,
+body:not([data-liuli-chat-style='classic']) .message-container .user-name .q-tag.q-tag--blue:not(#ll) > span,
+body:not([data-liuli-chat-style='classic']) .message-container .user-name .q-tag.q-tag--blue:not(#ll) .title {
   background: transparent !important;
   color: inherit !important;
 }
@@ -128,7 +132,8 @@ body:not([data-liuli-chat-style='classic']) .message-container .user-name .q-tag
  * 10px 的中文笔画挤在一起，在半透明玻璃上又只能用灰度抗锯齿，看起来发虚。
  * 改成 11px + 中粗，行高取整数像素。 */
 body .group-user .q-tag:not(#ll),
-body .group-user .q-tag:not(#ll) * {
+body .group-user .q-tag:not(#ll) > span,
+body .group-user .q-tag:not(#ll) .title {
   font-size: 11px !important;
   font-weight: 600 !important;
   line-height: 16px !important;
@@ -292,17 +297,19 @@ body
     var(--ll-selected, var(--ll-brand)) !important;
 }
 body .recent-contact .recent-contact-item--selected:not(#ll) .contact-name__text,
-body .recent-contact .recent-contact-item--selected:not(#ll) .contact-name__text * {
+body .recent-contact .recent-contact-item--selected:not(#ll) .contact-name__text > span,
+body .recent-contact .recent-contact-item--selected:not(#ll) .contact-name__text .text-ellipsis {
   color: var(--ll-on-selected, var(--ll-on-brand)) !important;
   font-weight: 600 !important;
 }
 body .recent-contact .recent-contact-item--selected:not(#ll) .item__summary,
-body .recent-contact .recent-contact-item--selected:not(#ll) .item__summary * {
+body .recent-contact .recent-contact-item--selected:not(#ll) .item__summary > span,
+body .recent-contact .recent-contact-item--selected:not(#ll) .item__summary .text-ellipsis {
   color: var(--ll-selection-summary-fg, var(--ll-on-selected, var(--ll-on-brand))) !important;
   opacity: 1 !important;
 }
 body .recent-contact .recent-contact-item--selected:not(#ll) .secondary-info,
-body .recent-contact .recent-contact-item--selected:not(#ll) .secondary-info * {
+body .recent-contact .recent-contact-item--selected:not(#ll) .secondary-info > span {
   color: var(--ll-selection-meta-fg, var(--ll-on-selected, var(--ll-on-brand))) !important;
 }
 /* 徽标反色 */
@@ -317,7 +324,8 @@ body .recent-contact .recent-contact-item--selected:not(#ll) .q-badge-num:not(#l
 }
 /* 免打扰图标 */
 body .recent-contact .recent-contact-item--selected:not(#ll) .no-disturb-icon,
-body .recent-contact .recent-contact-item--selected:not(#ll) .no-disturb-icon * {
+body .recent-contact .recent-contact-item--selected:not(#ll) .no-disturb-icon svg,
+body .recent-contact .recent-contact-item--selected:not(#ll) .no-disturb-icon path {
   color: var(--ll-selection-meta-fg, var(--ll-on-selected, var(--ll-on-brand))) !important;
   fill: currentColor !important;
 }

@@ -46,14 +46,28 @@
 
   function onMutations(records) {
     for (const { target, type, addedNodes, removedNodes, previousSibling, nextSibling } of records) {
-      const row = target.closest('.ml-item');
-      if (row && list?.contains(row)) {
-        dirty.add(row);
-      } else if (target === list && type === 'childList') {
-        for (const node of [...addedNodes, ...removedNodes, previousSibling, nextSibling]) {
+      if (target === list && type === 'childList') {
+        for (let i = 0; i < addedNodes.length; i++) {
+          const node = addedNodes[i];
+          if (node.nodeType !== 1) continue;
+          if (node.classList?.contains('ml-item')) dirty.add(node);
+          else if (node.querySelector?.('.ml-item')) rebuild = true;
+        }
+        for (let i = 0; i < removedNodes.length; i++) {
+          const node = removedNodes[i];
+          if (node.nodeType !== 1) continue;
+          if (node.classList?.contains('ml-item')) dirty.add(node);
+          else if (node.querySelector?.('.ml-item')) rebuild = true;
+        }
+        for (const node of [previousSibling, nextSibling]) {
           if (node?.matches?.('.ml-item')) dirty.add(node);
           else if (node?.querySelector?.('.ml-item')) rebuild = true;
         }
+        continue;
+      }
+      const row = target.closest('.ml-item');
+      if (row && list?.contains(row)) {
+        dirty.add(row);
       } else if (type === 'childList') {
         // Ancestors can replace the scroller or list; descendants can wrap rows.
         if (list?.contains(target)) rebuild = true;

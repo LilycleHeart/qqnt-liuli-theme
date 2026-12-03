@@ -11,16 +11,14 @@
 /* 1. 拖动条：保留拖拽功能，视觉上彻底透明 */
 .resize-handler,
 .resize-handler.ew,
-.resize-handler.ns,
-[class*='resize-handler'] {
+.resize-handler.ns {
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
   opacity: 0 !important;
 }
 /* 悬停/拖动时也不画整条色带；保留原节点尺寸、cursor 与鼠标事件。 */
-.resize-handler:hover,
-[class*='resize-handler']:hover {
+.resize-handler:hover {
   opacity: 0 !important;
   background: transparent !important;
 }

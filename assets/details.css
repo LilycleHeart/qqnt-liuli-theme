@@ -36,7 +36,7 @@
   white-space: nowrap !important;
 }
 
-.new-msg-indicator > div {
+.chat-msg-area .new-msg-indicator > div {
   background: transparent !important;
   padding: 0 !important;
   border-radius: 0 !important;
@@ -59,19 +59,24 @@
 }
 
 .forward-msg .count,
-.forward-msg [class*='count'] {
+.forward-msg .fwd-footer,
+.forward-msg .forward-footer {
   color: var(--ll-on-glass-2) !important;
   border: none !important;
 }
 
-.forward-msg [class*='title'],
-.forward-msg [class*='summary'] {
+.forward-msg .fwd-title,
+.forward-msg .fwd-content,
+.forward-msg .fwd-summary,
+.forward-msg .forward-summary,
+.forward-msg .title,
+.forward-msg .summary {
   color: var(--ll-on-glass) !important;
 }
 
 /* ark 卡片（小程序/富媒体消息）同款材质 */
 .ark-msg-content-container,
-[class*='ark-msg'] {
+.ark-msg-card {
   background: rgba(var(--ll-acrylic), calc(var(--ll-material-opacity) + 0.12)) !important;
   border: 1px solid rgba(var(--ll-tint-rgb), 0.08) !important;
   border-radius: var(--ll-radius-sm) !important;
@@ -90,7 +95,6 @@
 .text-link,
 .text--link,
 a.text-link,
-[class*='text-link'],
 .msg-content-container .text-link {
   color: var(--ll-link, var(--ll-brand)) !important;
   text-decoration-color: rgba(var(--ll-brand-rgb), 0.5) !important;
@@ -114,8 +118,10 @@ body .message-container .msg-content-container.container--others:not(.container-
   --ll-link-card-bg: var(--ll-bubble-other, rgba(var(--ll-acrylic), 0.86));
   --ll-link-card-fg: var(--ll-bubble-other-fg, var(--ll-on-glass));
 }
-body .message-container .msg-content-container:is(.container--self, .container--others):not(.container--personalization) .text-element :is(.text-link, .text--link),
-body .message-container .msg-content-container:is(.container--self, .container--others):not(.container--personalization) .text-element :is(.text-link, .text--link) > span:not([class]) {
+body .message-container .msg-content-container:is(.container--self, .container--others):not(.container--personalization) .text-element .text-link,
+body .message-container .msg-content-container:is(.container--self, .container--others):not(.container--personalization) .text-element .text--link,
+body .message-container .msg-content-container:is(.container--self, .container--others):not(.container--personalization) .text-element .text-link > span:not([class]),
+body .message-container .msg-content-container:is(.container--self, .container--others):not(.container--personalization) .text-element .text--link > span:not([class]) {
   color: var(--ll-message-link) !important;
   text-decoration-color: color-mix(in srgb, var(--ll-message-link) 55%, transparent) !important;
 }
@@ -123,18 +129,20 @@ body .message-container .msg-content-container:is(.container--self, .container--
   background: var(--ll-link-card-bg) !important;
   color: var(--ll-link-card-fg) !important;
 }
-body .message-container .msg-content-container:is(.container--self, .container--others):not(.container--personalization) .text-element .link-info .link-info__content :is(.link-info__title, .link-info__title > span, .link-info__desc) {
+body .message-container .msg-content-container:is(.container--self, .container--others):not(.container--personalization) .text-element .link-info .link-info__content .link-info__title,
+body .message-container .msg-content-container:is(.container--self, .container--others):not(.container--personalization) .text-element .link-info .link-info__content .link-info__title > span,
+body .message-container .msg-content-container:is(.container--self, .container--others):not(.container--personalization) .text-element .link-info .link-info__content .link-info__desc {
   color: var(--ll-link-card-fg) !important;
 }
 
 @scope (body:not([data-liuli-chat-style='classic'])) {
-/* 自己的气泡是浅底：链接用第三色，不能跟正文一个颜色（上面 .text-element * 的规则会把它染成正文色） */
+/* 自己的气泡是浅底：链接用第三色，不能跟正文一个颜色（上面 .text-element 的规则会把它染成正文色） */
 .message-container .msg-content-container.container--self .text-link,
 .message-container .msg-content-container.container--self .text--link,
 .message-container .msg-content-container.container--self .text-element .text-link,
 .message-container .msg-content-container.container--self .text-element .text--link,
-.message-container .msg-content-container.container--self .text-element [class*='text-link'],
-.message-container .msg-content-container.container--self .text-element [class*='text-link'] a {
+.message-container .msg-content-container.container--self .text-element .text-link a,
+.message-container .msg-content-container.container--self .text-element .text--link a {
   color: var(--ll-bubble-self-link, var(--ll-tertiary)) !important;
   text-decoration-color: color-mix(
     in srgb,
@@ -151,15 +159,19 @@ body .message-container .msg-content-container:is(.container--self, .container--
   border-color: transparent !important;
 }
 .message-container--self .forward-msg,
-.message-container--self .forward-msg [class*='title'],
-.message-container--self .forward-msg [class*='summary'],
-.message-container--self .forward-msg [class*='content'],
-.message-container--self .forward-msg [class*='text'] {
+.message-container--self .forward-msg .fwd-title,
+.message-container--self .forward-msg .fwd-content,
+.message-container--self .forward-msg .fwd-summary,
+.message-container--self .forward-msg .forward-summary,
+.message-container--self .forward-msg .title,
+.message-container--self .forward-msg .summary,
+.message-container--self .forward-msg .content,
+.message-container--self .forward-msg .text {
   color: var(--ll-bubble-self-fg, var(--ll-on-glass)) !important;
 }
 .message-container--self .forward-msg .count,
-.message-container--self .forward-msg [class*='count'],
-.message-container--self .forward-msg [class*='footer'] {
+.message-container--self .forward-msg .fwd-footer,
+.message-container--self .forward-msg .forward-footer {
   color: color-mix(
     in srgb,
     var(--ll-bubble-self-fg, var(--ll-on-glass)) 70%,
@@ -194,7 +206,9 @@ body .message-container .msg-content-container:is(.container--self, .container--
 
 /* 数字在 <sub><i>99+</i></sub> 的 <i> 里。以前这条规则也给 <i> 上了品牌色底，<i> 是直角、比胶囊高，
  * 胶囊上下露出方角（#23，2026-11-02）。子元素只继承文字色，不要底色。 */
-.q-badge-num * {
+.q-badge-num sub,
+.q-badge-num i,
+.q-badge-num span {
   background: transparent !important;
   color: inherit !important;
 }
