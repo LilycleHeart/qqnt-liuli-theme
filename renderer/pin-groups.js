@@ -60,6 +60,7 @@
   const resizeTargets = new Set();
   let fullRefresh = false;
   let surfaceRun = [], surfaceFirst = false, surfaceComplete = false;
+  let surfaceAnchor = null;
   const surfaceStyles = new WeakMap();
 
   function rememberStyle(node, properties) {
@@ -243,6 +244,7 @@
     scope.querySelectorAll('.liuli-pin-heading, .liuli-pin-surface').forEach(node => node.remove());
     surfaceRun = [];
     surfaceFirst = surfaceComplete = false;
+    surfaceAnchor = null;
   }
   function clearRoot(scope) {
     if (!scope) return;
@@ -355,6 +357,7 @@
 
   // 整组只铺一层底，不能每行向外扩 2px 再叠半透明色，否则接缝会变成横线。
   function syncSurface(run, realFirst, completeRun) {
+    surfaceAnchor = null;
     let surface = root.querySelector(':scope > .liuli-pin-surface');
     const candidates = opts.collapsed && !toggleMotion ? run.slice(0, 1) : run;
     const rects = new Map();
@@ -373,6 +376,7 @@
     }
     if (!first || !last) {
       if (surface) surface.remove();
+      if (!toggleMotion) surfaceAnchor = { surface: null };
       return;
     }
     const host = rectOf(root);
@@ -385,6 +389,20 @@
       headingCss = 'position:absolute;top:' + (top - host.top) + 'px;left:' + (rect.left - host.left + 12) +
         'px;right:' + (host.right - rect.right + 12) + 'px;display:flex;clip-path:inset(' + clipTop + 'px 0 ' + clipBottom + 'px 0);';
     }
+    // A pure scroll translates the row edges within the host. The viewport
+    // edges stay fixed and still clip the surface below the search bar.
+    const geometry = {
+      scrollTop: scroller.scrollTop,
+      scrollScale: toggleMotion ? 0 : surfaceScrollScale(),
+      firstTop: first.top - host.top - (realFirst && root.hasAttribute(PREFIX) ? HEAD_H : 0),
+      lastBottom: last.bottom - host.top,
+      viewTop: viewport.top - host.top,
+      viewBottom: viewport.bottom - host.top,
+      left: first.left - host.left,
+      width: first.width,
+      realFirst,
+      roundEnd: completeRun || opts.collapsed
+    };
     // Finish all geometry reads before adding/styling our absolute paint nodes.
     // A one-row/collapsed group and its moving header reuse the same row rect.
     if (!surface) {
@@ -394,20 +412,43 @@
       root.appendChild(surface);
     }
     if (headingCss !== undefined) toggleMotion.heading.node.style.cssText = headingCss;
+    geometry.surface = surface;
+    if (geometry.scrollScale) surfaceAnchor = geometry;
+    paintSurface(geometry, 0);
+  }
+
+  function surfaceScrollScale() {
+    // DOMRects include CSS zoom, whereas scrollTop is local to the scroller.
+    // A transform can move the rows along a different axis. Keep exact
+    // measurements for that geometry instead of assuming vertical translation.
+    for (let node = scroller; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.perspective !== 'none' || style.rotate !== 'none' || style.scale !== 'none') return 0;
+      if (style.transform !== 'none') {
+        const matrix = new DOMMatrixReadOnly(style.transform);
+        if (!matrix.isIdentity && (!matrix.is2D || matrix.c !== 0 || matrix.d !== 1)) return 0;
+      }
+    }
+    return scroller.currentCSSZoom || 1;
+  }
+
+  function paintSurface(geometry, shift) {
+    const { surface, viewTop, viewBottom } = geometry;
+    const firstTop = geometry.firstTop - shift;
+    const lastBottom = geometry.lastBottom - shift;
     // 底板是滚动容器外的兄弟节点，必须主动裁到可视区，不能滚到搜索框后面。
-    const firstTop = first.top - (realFirst && root.hasAttribute(PREFIX) ? HEAD_H : 0);
-    const top = Math.max(firstTop, viewport.top);
-    const bottom = Math.min(last.bottom, viewport.bottom);
+    const top = Math.max(firstTop, viewTop);
+    const bottom = Math.min(lastBottom, viewBottom);
     if (bottom <= top) {
       if (surface.style.display !== 'none') surface.style.display = 'none';
       surfaceStyles.delete(surface);
       return;
     }
-    const roundTop = realFirst && firstTop >= viewport.top;
-    const roundBottom = (completeRun || opts.collapsed) && last.bottom <= viewport.bottom;
+    const roundTop = geometry.realFirst && firstTop >= viewTop;
+    const roundBottom = geometry.roundEnd && lastBottom <= viewBottom;
     const radius = (roundTop ? '12px 12px ' : '0 0 ') + (roundBottom ? '12px 12px' : '0 0');
-    const css = 'display:block;left:' + (first.left - host.left) + 'px;top:' + (top - host.top) +
-      'px;width:' + first.width + 'px;height:' + (bottom - top) + 'px;border-radius:' + radius + ';';
+    const css = 'display:block;left:' + geometry.left + 'px;top:' + top +
+      'px;width:' + geometry.width + 'px;height:' + (bottom - top) + 'px;border-radius:' + radius + ';';
     // cssText serializes with different whitespace than the source string.
     // Comparing those forms wrote an identical style on every scroll/refresh.
     if (surfaceStyles.get(surface) !== css) {
@@ -418,6 +459,7 @@
 
   function schedule() {
     fullRefresh = true;
+    surfaceAnchor = null;
     scheduleSurface();
   }
 
@@ -428,12 +470,15 @@
       try {
         const refresh = fullRefresh;
         fullRefresh = false;
-        // This snapshot lives for this synchronous refresh only. Native style,
-        // scrolling, transforms and a replacement inner are measured afresh.
-        const measurements = new Map();
-        if (refresh || !root?.isConnected || !inner?.isConnected ||
-          (surfaceRun.length > 0 && atListTop(inner, measurements) !== surfaceFirst)) recompute(measurements);
-        else syncSurface(surfaceRun, surfaceFirst, surfaceComplete);
+        if (refresh || !root?.isConnected || !inner?.isConnected || !scroller?.isConnected) recompute();
+        else if (!surfaceAnchor || (surfaceAnchor.surface && surfaceAnchor.surface.parentElement !== root)) {
+          const measurements = new Map();
+          if (surfaceRun.length && atListTop(inner, measurements) !== surfaceFirst) recompute(measurements);
+          else syncSurface(surfaceRun, surfaceFirst, surfaceComplete);
+        } else if (surfaceAnchor.surface) {
+          const shift = (scroller.scrollTop - surfaceAnchor.scrollTop) * surfaceAnchor.scrollScale;
+          paintSurface(surfaceAnchor, shift);
+        }
       } catch (e) {}
     });
   }
@@ -475,6 +520,7 @@
     if (scroller === next) return;
     if (scroller) scroller.removeEventListener('scroll', scheduleSurface);
     scroller = next;
+    surfaceAnchor = null;
     if (scroller) scroller.addEventListener('scroll', scheduleSurface, { passive: true });
   }
 
@@ -487,10 +533,14 @@
   }
 
   function syncResize(run = []) {
-    if (!resizeObserver) resizeObserver = new ResizeObserver(scheduleSurface);
+    if (!resizeObserver) resizeObserver = new ResizeObserver(entries => {
+      if (toggleMotion && entries.every(entry => entry.target.parentElement === inner)) scheduleSurface();
+      else schedule();
+    });
     // 列宽拖动不触发 window.resize；也观察滚动视口和置顶行的实际尺寸。
     // 不观察自绘底板，避免写回其宽高后再次触发自身。
-    const next = new Set([root, scroller, ...run].filter(Boolean));
+    const next = new Set([root, scroller, root.querySelector(':scope > .contact-top-bar'),
+      inner?.previousElementSibling, inner?.nextElementSibling, ...run].filter(Boolean));
     for (const node of resizeTargets) {
       if (!next.has(node)) {
         resizeObserver.unobserve(node);
@@ -499,7 +549,7 @@
     }
     for (const node of next) {
       if (resizeTargets.has(node)) continue;
-      resizeObserver.observe(node);
+      resizeObserver.observe(node, { box: 'border-box' });
       resizeTargets.add(node);
     }
   }
@@ -517,14 +567,24 @@
       // 不在 class 过滤范围内，不会自己触发自己。
       observer = new MutationObserver(records => {
         const ownNode = node => node.nodeType === 1 && node.matches('.liuli-pin-heading, .liuli-pin-surface');
-        if (records.some(record => !ownNode(record.target) && (record.type === 'attributes' ||
-          [...record.addedNodes, ...record.removedNodes].some(node => !ownNode(node))))) schedule();
+        if (records.some(record => {
+          const { target, attributeName } = record;
+          if (ownNode(target)) return false;
+          if (record.type === 'childList') return [...record.addedNodes, ...record.removedNodes].some(node => !ownNode(node));
+          if (attributeName === 'data-contact-id') return target.parentElement === inner;
+          if (attributeName !== 'style') return true;
+          // Virtualizer placeholder height and transforms can change without
+          // replacing a row. Ignore inline writes inside avatar/content nodes.
+          if (target.parentElement === inner) return !toggleMotion;
+          return target === root || target === scroller || target.matches(
+            '.contact-top-bar, .list-toggler, .viewport-list, .viewport-list__inner, .viewport-list__placeholder');
+        })) schedule();
       });
       observer.observe(root, {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['class']
+        attributeFilter: ['class', 'style', 'data-contact-id']
       });
     }
   }
@@ -556,6 +616,7 @@
       frame = 0;
     }
     fullRefresh = false;
+    surfaceAnchor = null;
   }
 
   function mount() {

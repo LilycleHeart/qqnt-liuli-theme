@@ -90,9 +90,9 @@
   box-sizing: content-box !important;
 }
 
-/* 4. 左侧两个按钮（独立覆盖层） */  :scope:is([data-liuli-scope="main"], [data-hash^="#/chat"]) #liuli-input-overlay {
+/* 4. 左侧两个按钮留在输入区的层叠上下文内，盖住编辑框，位于工具栏、表情面板和 QQ 弹层下方。 */  :scope:is([data-liuli-scope="main"], [data-hash^="#/chat"]) #liuli-input-overlay {
   position: fixed !important;
-  z-index: 9999 !important;
+  z-index: 1 !important;
   display: none;
   align-items: center !important;
   gap: 4px !important;

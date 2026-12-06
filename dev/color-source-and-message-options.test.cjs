@@ -554,7 +554,7 @@ test('native edge extension rejects system, unknown media, peer and reverse-time
   for (const override of [
     { msgType: 5, elements: [{ elementType: 8, grayTipElement: {} }] },
     { elements: [{ elementType: 99, unknownElement: {} }] },
-    { elements: [{ elementType: 2, picElement: {} }] },
+    { elements: [{ elementType: 2 }] },
     { elements: [{ elementType: 7, replyElement: {} }, { elementType: 1, textElement: { content: 'reply' } }] },
     { peerUid: 'other' }, { chatType: 1 }, { senderUid: 'b' }, { msgTime: 2000 }, { recallTime: 1 }
   ]) {
@@ -570,6 +570,19 @@ test('native edge extension rejects system, unknown media, peer and reverse-time
     h.context.window.LiuliQQ.loadedMessageSequence = () => ({ neighbors: () => ({ previous: { ...previous, elements }, next: null }) });
     h.group();
     assert.equal(h.rows[0].dataset.liuliG, 'last'); assert.equal(h.rows[0].dataset.liuliAvatarG, 'last');
+  }
+  for (const media of [
+    { msgType: 2, elements: [{ elementType: 2, picElement: {} }] },
+    { msgType: 17, elements: [{ elementType: 11, marketFaceElement: {} }] }
+  ]) {
+    const h = groupingHarness([{ sender: 'a' }]); h.rows[0].record.msgId = 'current';
+    h.context.window.LiuliQQ.loadedMessageSequence = () => ({ neighbors: () => ({ previous: { ...previous, ...media }, next: null }) });
+    h.group();
+    assert.equal(h.rows[0].dataset.liuliG, 'single');
+    assert.equal(h.rows[0].dataset.liuliAvatarG, 'last');
+    h.context.llModeCfg.chatStyle = 'tg';
+    h.group();
+    assert.equal(h.rows[0].dataset.liuliG, 'last');
   }
   const h = groupingHarness([{ sender: 'a', separatorAfter: 'hidden-system' }, { sender: 'a' }]);
   h.rows[0].record.msgId = 'a'; h.rows[1].record.msgId = 'b';

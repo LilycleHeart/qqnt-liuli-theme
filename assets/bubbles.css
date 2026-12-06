@@ -98,7 +98,6 @@
   color: var(--ll-on-glass-3) !important;
   background: transparent !important;
   text-align: right !important;
-  float: right !important;
 }
 
 /* ── 4. 气泡内文字 ── */
@@ -554,8 +553,9 @@
   color: var(--ll-bubble-self-fg, var(--ll-on-glass)) !important;
 }
 
-/* 自己的消息不显示自己的名字（TG 行为） */
-.message-container .msg-content-container.container--self > .user-name {
+/* 自己的消息不显示自己的名字，包括留在原生昵称行的装扮气泡。 */
+.message-container .msg-content-container.container--self > .user-name,
+.message-container[data-liuli-side='self'] > .user-name[data-liuli-skin-name] {
   display: none !important;
 }
 
@@ -701,30 +701,10 @@
 /* ════════════════════════════════════════════════════════════
  * 19. 图片 / 卡片统一
  * ------------------------------------------------------------
- * 纯图片消息：去掉气泡内边距，图本身就是气泡（TG 做法），
- * 圆角跟分组走；卡片（ark/小程序/转发）统一成同一套深色卡片。
+ * 卡片（ark/小程序/转发）统一成同一套深色卡片。
  * ════════════════════════════════════════════════════════════ */
-.message-container .msg-content-container.mix-message__container--pic {
-  padding: 3px !important;
-  background: rgba(var(--ll-acrylic), 0.86) !important;
-}
-.message-container .msg-content-container.mix-message__container--pic.container--others {
-  background: var(--ll-bubble-other, rgba(var(--ll-acrylic), 0.86)) !important;
-}
-.message-container .msg-content-container.mix-message__container--pic.container--self {
-  background: var(--ll-bubble-self, rgba(var(--ll-acrylic), 0.86)) !important;
-}
-.message-container[data-liuli-g='last'] .msg-content-container.mix-message__container--pic,
-.message-container[data-liuli-g='single'] .msg-content-container.mix-message__container--pic {
-  border-radius: 16px !important;
-}
-.message-container .msg-content-container.mix-message__container--pic .pic-element,
-.message-container .msg-content-container.mix-message__container--pic img {
-  border-radius: 13px !important;
-  overflow: hidden !important;
-}
 /* 有名字的图片消息：名字行补回内边距 */
-.message-container .msg-content-container.mix-message__container--pic > .user-name {
+.message-container .msg-content-container:is(.mix-message__container--pic, .mix-message__container--image, [data-liuli-image-only]) > .user-name {
   padding: 4px 8px 2px !important;
 }
 
@@ -843,9 +823,6 @@
   -webkit-backdrop-filter: none !important;
   border: none !important;
   border-radius: 0 !important;
-  /* 皮肤九宫格左右框厚约 20–23px；--borderImageWidth 定义在子元素上，
-   * 容器读不到，无法用 var() 换算，这里取固定值。 */
-  padding: 8px 20px 8px 20px !important;
   --ll-on-glass: var(
     --on_bubble_host_text,
     var(--on_bubble_guest_text, var(--bubble_guest_text, inherit))
@@ -863,6 +840,11 @@
     var(--on_bubble_guest_text, var(--bubble_guest_text, inherit))
   ) !important;
   --ll-bubble-self-link: var(--text_link, inherit) !important;
+}
+
+/* 给九宫格皮肤的文字留边。纯媒体在下方统一清除内边距。 */
+.message-container .message-content__wrapper .msg-content-container.container--personalization {
+  padding: 8px 20px !important;
 }
 
 .message-container
@@ -953,10 +935,6 @@
   border-radius: 14px !important;
 }
 
-/* 保留开启隐藏昵称时纯图片原有的气泡内边距。 */
-:scope[data-liuli-hide-image-names] .msg-content-container[data-liuli-image-only] {
-  padding: 3px !important;
-}
 :scope[data-liuli-hide-image-names] .msg-content-container[data-liuli-image-only] > .message-content {
   margin-top: 0 !important;
 }
@@ -1023,7 +1001,7 @@ body .message-container .msg-content-container > .user-name .q-tag {
 @scope (body:not([data-liuli-chat-style='classic'])) {
 /* TIM 连续消息共用靠发送者一侧的直边；单行是胶囊，多行保留相同圆角。
  * 只改变普通文本的形状。媒体、语音、卡片和个性装扮保留各自布局。 */
-:scope[data-liuli-chat-style='tim'] .message-container .msg-content-container:not(.container--personalization):not(#ll) {
+:scope[data-liuli-chat-style='tim'] .message-container .msg-content-container:not(.container--personalization) {
   border-radius: 10px !important;
   box-shadow: none !important;
   padding: 8px 10px !important;
@@ -1072,8 +1050,7 @@ body .message-container .msg-content-container > .user-name .q-tag {
 :scope[data-liuli-chat-style='tim'] .message-container:is(.message-container--self, .message-container--align-right, :is(.message-container--self, .message-container--align-right, [data-liuli-side='self'])):not(#ll) {
   grid-template-columns: 0px minmax(46px, 1fr) 8px auto 14px 32px !important;
 }
-:scope[data-liuli-chat-style='tim'] .message-container .msg-content-container:is(.mix-message__container--pic, .mix-message__container--image, .mix-message__container--market-face, .mix-message__container--lottie-face, .markdown-message__container--lottie-face):not(.container--personalization):not(#ll) {
-  padding: 0 !important;
+:scope[data-liuli-chat-style='tim'] .message-container .msg-content-container:is(.mix-message__container--market-face, .mix-message__container--lottie-face, .markdown-message__container--lottie-face):not(.container--personalization):not(#ll) {
   border-radius: 8px !important;
 }
 :scope[data-liuli-chat-style='tim'] .message-container > .avatar-span {
@@ -1238,22 +1215,40 @@ body .message-container .msg-content-container:is(.container--self, .container--
   text-shadow: none !important;
 }
 /* Keep the compact media geometry and leave native stickers transparent. */
-body .message-container .msg-content-container:is(.mix-message__container--pic, .mix-message__container--image, .mix-message__container--market-face, .mix-message__container--lottie-face, .markdown-message__container--lottie-face, [data-liuli-image-only]):not(.container--personalization):not(#ll) {
+body .message-container .msg-content-container:is(.mix-message__container--pic, .mix-message__container--image, .mix-message__container--market-face, .mix-message__container--lottie-face, .markdown-message__container--lottie-face, [data-liuli-image-only], [data-liuli-video-only], [data-liuli-non-bubble]:not([data-liuli-card], .ark-msg-content-container)):not(#ll) {
   background: transparent !important;
   padding: 0 !important;
+  min-width: 0 !important;
   min-height: 0 !important;
   border: none !important;
   box-shadow: none !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-/* Match .2's picture backing: the slot stays visible before the thumbnail paints. */
+body .message-container .msg-content-container:is(.mix-message__container--pic, .mix-message__container--image, .mix-message__container--market-face, .mix-message__container--lottie-face, .markdown-message__container--lottie-face, [data-liuli-image-only], [data-liuli-video-only], [data-liuli-non-bubble]:not([data-liuli-card], .ark-msg-content-container)):not(#ll)::before,
+body .message-container .msg-content-container:is(.mix-message__container--pic, .mix-message__container--image, .mix-message__container--market-face, .mix-message__container--lottie-face, .markdown-message__container--lottie-face, [data-liuli-image-only], [data-liuli-video-only], [data-liuli-non-bubble]:not([data-liuli-card], .ark-msg-content-container)):not(#ll) > .personalization-bubble {
+  content: none !important;
+  display: none !important;
+}
+
+body[data-liuli-chat-style='tim'] { --ll-picture-radius: 8px; }
+body[data-liuli-chat-style='classic'] { --ll-picture-radius: 12px; }
+/* Clip the picture frame, including placeholders and historical img/canvas
+ * variants. Keep QQ's fit and leave sticker/animation overflow alone. */
+body .message-container .msg-content-container:is(.mix-message__container--pic, .mix-message__container--image, [data-liuli-image-only]):not(.mix-message__container--market-face, .mix-message__container--lottie-face, .markdown-message__container--lottie-face):not(#ll) {
+  border-radius: var(--ll-picture-radius, 14px) !important;
+  overflow: visible !important;
+}
 body .message-container .msg-content-container:is(.mix-message__container--pic, .mix-message__container--image, [data-liuli-image-only]):not(.container--personalization, .mix-message__container--market-face, .mix-message__container--lottie-face, .markdown-message__container--lottie-face):not(#ll) {
   background: var(--ll-chat-bg, rgba(var(--ll-acrylic), 0.86)) !important;
 }
-body .message-container .msg-content-container:is(.mix-message__container--pic, .mix-message__container--image, .mix-message__container--market-face, .mix-message__container--lottie-face, .markdown-message__container--lottie-face, [data-liuli-image-only]):not(.container--personalization):not(#ll)::before {
-  content: none !important;
-  display: none !important;
+body .message-container .msg-content-container.container--self:is(.mix-message__container--pic, .mix-message__container--image, [data-liuli-image-only]):not(#ll) {
+  align-items: flex-end !important;
+}
+body .message-container .msg-content-container:is(.mix-message__container--pic, .mix-message__container--image):not([data-liuli-image-only]) > .message-content,
+body .message-container .msg-content-container:is(.mix-message__container--pic, .mix-message__container--image, [data-liuli-image-only]) .pic-element {
+  border-radius: var(--ll-picture-radius, 14px) !important;
+  overflow: hidden !important;
 }
 body .message-container .msg-content-container:not(.container--personalization) .text-element,
 body .message-container .msg-content-container:not(.container--personalization) .text-normal {
@@ -1588,6 +1583,26 @@ body .msg-content-container[data-liuli-video-only] > .user-name {
 }
 body .msg-content-container[data-liuli-video-only] > .message-content {
   margin-top: 0 !important;
+}
+
+body .message-container .msg-content-container > .user-name > .send-time {
+  flex: none !important;
+  white-space: nowrap !important;
+}
+
+/* 短正文上方至少给身份、时间和昵称省略号留出各自的空间。 */
+body:not([data-liuli-full-message-names]) .message-container .msg-content-container > .user-name[data-liuli-name-badge],
+body:not([data-liuli-full-message-names], [data-liuli-scroll-time]) .message-container .msg-content-container > .user-name[data-liuli-name-time] {
+  contain: none;
+  width: auto !important;
+  align-self: stretch;
+  flex-wrap: wrap !important;
+}
+body:not([data-liuli-full-message-names]) .message-container .msg-content-container > .user-name[data-liuli-name-badge] > .text-ellipsis,
+body:not([data-liuli-full-message-names], [data-liuli-scroll-time]) .message-container .msg-content-container > .user-name[data-liuli-name-time] > .text-ellipsis {
+  flex: 1 1 auto !important;
+  width: 3em !important;
+  min-width: min(3em, 100%) !important;
 }
 
 /* 完整名称可撑开短气泡，达到消息宽度上限后自然换行。 */

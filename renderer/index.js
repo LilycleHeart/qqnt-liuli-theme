@@ -471,11 +471,13 @@
     }
     function drainDirtyRoots() {
       if (!dirtyRoots.size) return;
-      const queued = [...dirtyRoots];
+      const queued = new Set(dirtyRoots);
       dirtyRoots.clear();
       for (const root of queued) {
         if (!root?.isConnected) continue;
-        invalidateNow(root, true);
+        let ancestor = root.parentElement;
+        while (ancestor && !queued.has(ancestor)) ancestor = ancestor.parentElement;
+        if (!ancestor) invalidateNow(root, true);
       }
     }
     function candidates(roots) {
@@ -605,6 +607,25 @@
       }
       invalidateNow(root, subtree);
     }
+    function invalidateBatch(subtrees, shallow) {
+      let deferred = false;
+      const covered = new Set();
+      for (const root of topLevelRoots([...subtrees])) {
+        if (!options.legacyGate && isDeferredScrollRoot(root)) {
+          dirtyRoots.add(root);
+          deferred = true;
+        } else {
+          invalidateNow(root);
+          covered.add(root);
+        }
+      }
+      for (const root of shallow) {
+        let ancestor = root;
+        while (ancestor && !covered.has(ancestor)) ancestor = ancestor.parentElement;
+        if (!ancestor) invalidateNow(root, false);
+      }
+      if (deferred) schedule();
+    }
     function activity(event) {
       if (!event.target?.closest?.(scope)) return;
       quietUntil = performance.now() + 180;
@@ -614,7 +635,7 @@
     for (const name of ['wheel', 'touchmove', 'scroll']) document.addEventListener(name, activity, { capture: true, passive: true });
     document.addEventListener('visibilitychange', visibility);
     const api = {
-      repair(roots) { enqueue(roots, false); }, enqueue(roots) { enqueue(roots, true); }, invalidate, flush,
+      repair(roots) { enqueue(roots, false); }, enqueue(roots) { enqueue(roots, true); }, invalidate, invalidateBatch, flush,
       batch(callback, force = false) { holding++; try { callback(); } finally { holding--; if (!holding) flush(force); } },
       get stats() { return { ...stats, pending: pending.size }; },
       get isScrolling() { return performance.now() < quietUntil; },
@@ -1385,14 +1406,14 @@
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" ' +
     'stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line>' +
     '<line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+  let inputOverlay;
   function buildInputOverlay() {
-    var overlay = document.getElementById('liuli-input-overlay');
-    if (overlay) return overlay;
-    overlay = document.createElement('div');
+    inputOverlay ||= document.getElementById('liuli-input-overlay');
+    if (inputOverlay) return inputOverlay;
+    var overlay = document.createElement('div');
     overlay.id = 'liuli-input-overlay';
     overlay.style.cssText = [
       'position:fixed',
-      'z-index:9999',
       'display:none',
       'align-items:center',
       'gap:4px',
@@ -1415,7 +1436,6 @@
     });
     overlay.appendChild(more);
     overlay.appendChild(pins);
-    document.body.appendChild(overlay);
     var hoverTimer = 0;
     function setExpanded(open) {
       if (document.body.dataset.liuliInputLayout === 'native') open = false;
@@ -1478,6 +1498,7 @@
       },
       true
     );
+    inputOverlay = overlay;
     return overlay;
   }
   function llLabelFuncBar(bar) {
@@ -1521,6 +1542,7 @@
       var moreBtn = overlay.querySelector('#liuli-func-toggle');
       var panel = document.querySelector('.expression-panel');
       var panelOpen = !!(panel && panel.getBoundingClientRect().height > 10);
+      if (overlay.parentElement !== area) area.appendChild(overlay);
       overlay.style.display = 'flex';
       overlay.style.left = Math.round(br.left + 6) + 'px';
       overlay.style.top = Math.round(br.bottom - 6 - 28) + 'px';
@@ -1576,23 +1598,28 @@
     });
     document.body.style.setProperty('--liuli-bar-pad', 12 + (labels.length + 1) * 32 + 'px');
   }
-  function isImageOnlyContent(content) {
+  function isImageOnlyContent(content, classes = ['pic-element']) {
+    if (!content) return false;
     let images = 0;
     function visit(node) {
       if (node.nodeType === Node.COMMENT_NODE) return true;
       if (node.nodeType === Node.TEXT_NODE) return !node.textContent.trim();
       if (node.nodeType !== Node.ELEMENT_NODE) return false;
-      if (node.classList.contains('pic-element')) {
+      if (classes.some(name => node.classList.contains(name))) {
         images++;
         return true;
       }
       // 只放行无语义的包装层，不靠附件黑名单猜测未知消息类型。
       if (!['DIV', 'SPAN'].includes(node.tagName) ||
-          [...node.classList].some(name => !['message-content', 'mix-message__inner'].includes(name)) ||
+          [...node.classList].some(name => !['message-content', 'mix-message__inner', 'markdown-message__inner'].includes(name)) ||
           !node.childNodes.length) return false;
       return [...node.childNodes].every(visit);
     }
-    return !!content && [...content.childNodes].every(visit) && images > 0;
+    const isBubble = content.classList.contains('msg-content-container');
+    return [...content.childNodes].every(node =>
+      (isBubble && node.nodeType === Node.ELEMENT_NODE &&
+        (node.classList.contains('user-name') || node.classList.contains('personalization-bubble') ||
+          (node.classList.contains('message-tips') && !node.childNodes.length))) || visit(node)) && images > 0;
   }
   function isVideoOnlyContent(content) {
     let videos = 0;
@@ -1612,7 +1639,7 @@
     }
     return !!content && [...content.childNodes].every(visit) && videos > 0;
   }
-  function moveSenderIntoBubble(root, precomputedTranscripts, mediaOnlyPass = false) {
+  function moveSenderIntoBubble(root, precomputedTranscripts, mediaOnlyPass = false, layouts) {
     try {
       var homes = moveSenderIntoBubble.homes || (moveSenderIntoBubble.homes = new WeakMap());
       var inside = llModeCfg.chatStyle === 'tg' ||
@@ -1620,6 +1647,7 @@
       const hideMediaNames = llModeCfg.hideImageNames === true;
       // This whitelist controls sender visibility only, not media shape or grouping.
       const media = '.pic-element, .video-element, .file-element, .normal-file, .ptt-element, .market-face-element, .lottie-face-element';
+      const stickerClasses = ['market-face-element', 'lottie-face-element'];
       const wrappers = hideMediaNames && new Set(['message-content', 'mix-message__inner', 'markdown-message__inner',
         'message-content__wrapper', 'file-message--content', 'ptt-message__inner']);
       // Batch visibility/rect reads for voice transcripts before any DOM write inside the loop
@@ -1687,6 +1715,11 @@
         if (val == null) { if (el.hasAttribute(attr)) el.removeAttribute(attr); }
         else if (el.getAttribute(attr) !== val) el.setAttribute(attr, val);
       };
+      const observer = globalThis.window?.__liuliPageObserver;
+      const moveName = (name, parent, before) => {
+        if (observer?.moveSender) observer.moveSender(name, parent, before);
+        else parent.insertBefore(name, before);
+      };
       var containers = elementsWithin(root, '.message-container');
       for (var i = 0; i < containers.length; i++) {
         var mc = containers[i];
@@ -1696,21 +1729,29 @@
         // Inspect the whole content wrapper so captions/replies stay mixed.
         var fileBubble = byCls ? mc.getElementsByClassName('file-message--content')[0] || null : mc.querySelector('.file-message--content');
         var directWrapper = null;
+        let hasAvatar = false;
         if (mc.children && typeof mc.children[Symbol.iterator] === 'function') {
           for (const child of mc.children) {
-            if (child.classList?.contains('message-content__wrapper')) { directWrapper = child; break; }
+            if (!directWrapper && child.classList.contains('message-content__wrapper')) directWrapper = child;
+            if (!mediaOnlyPass && !hasAvatar && child.classList.contains('avatar-span')) {
+              for (const avatar of child.children) {
+                if (avatar.classList.contains('message-container__avatar')) { hasAvatar = true; break; }
+              }
+            }
+            if (directWrapper && (mediaOnlyPass || hasAvatar)) break;
           }
         } else {
           directWrapper = mc.querySelector(':scope > .message-content__wrapper');
+          if (!mediaOnlyPass) hasAvatar = !!mc.querySelector(':scope > .avatar-span > .message-container__avatar');
         }
         var wrapper = (!bubble || hideMediaNames) && directWrapper;
         const mediaOnly = hideMediaNames && isMediaOnlyContent(wrapper || bubble || fileBubble, bubble);
         togAttr(mc, 'data-liuli-media-only', mediaOnly);
         if (mediaOnlyPass) continue;
-        var videoContent = bubble
-          ? (typeof bubble.getElementsByClassName === 'function' ? bubble.getElementsByClassName('message-content')[0] || null : bubble.querySelector('.message-content'))
-          : wrapper || fileBubble;
-        var videoOnly = isVideoOnlyContent(videoContent);
+        const bubbleByCls = typeof bubble?.getElementsByClassName === 'function';
+        const content = bubbleByCls ? bubble.getElementsByClassName('message-content')[0] : bubble?.querySelector('.message-content');
+        layouts?.set(mc, { bubble, content });
+        const videoOnly = isVideoOnlyContent(bubble ? content : wrapper || fileBubble);
         togAttr(mc, 'data-liuli-video-only', videoOnly);
         togAttr(fileBubble, 'data-liuli-video-only', videoOnly);
         const isSelf = !!(mc.classList?.contains('message-container--self') ||
@@ -1720,18 +1761,6 @@
         togAttr(mc, 'data-liuli-msg-row', !!directWrapper);
         const msgRow = mc.closest?.('.message');
         if (msgRow) togAttr(msgRow, 'data-liuli-msg-row', !!directWrapper);
-        let hasAvatar = false;
-        if (mc.children && typeof mc.children[Symbol.iterator] === 'function') {
-          for (const child of mc.children) {
-            if (!child.classList?.contains('avatar-span')) continue;
-            for (const avChild of child.children || []) {
-              if (avChild.classList?.contains('message-container__avatar')) { hasAvatar = true; break; }
-            }
-            if (hasAvatar) break;
-          }
-        } else {
-          hasAvatar = !!mc.querySelector(':scope > .avatar-span > .message-container__avatar');
-        }
         togAttr(mc, 'data-liuli-has-avatar', hasAvatar);
         const picker = byCls ? mc.getElementsByClassName('msg-picker')[0] || null : mc.querySelector('.msg-picker');
         togAttr(mc, 'data-liuli-picker', !!picker);
@@ -1740,13 +1769,12 @@
         const hasForward = byCls ? mc.getElementsByClassName('forward-msg').length > 0 : !!mc.querySelector('.forward-msg');
         togAttr(mc, 'data-liuli-forward', hasForward);
         if (!bubble) {
+          togAttr(mc, 'data-liuli-image-only', false);
           continue;
         }
         // #47：按正文结构识别纯图片，不能只认 QQ 偶尔才添加的 --pic 类。
         // 混合文字、引用或卡片消息仍保留昵称，避免隐藏发送者上下文。
-        const bubbleByCls = typeof bubble.getElementsByClassName === 'function';
-        var content = bubbleByCls ? bubble.getElementsByClassName('message-content')[0] || null : bubble.querySelector('.message-content');
-        var imageOnly = isImageOnlyContent(content);
+        const imageOnly = isImageOnlyContent(bubble);
         togAttr(bubble, 'data-liuli-image-only', imageOnly);
         togAttr(mc, 'data-liuli-image-only', imageOnly);
         togAttr(bubble, 'data-liuli-video-only', videoOnly);
@@ -1754,34 +1782,33 @@
           ? (bubble.getElementsByClassName('ark-view-message').length > 0 || bubble.getElementsByClassName('forward-msg').length > 0)
           : !!bubble.querySelector('.ark-view-message, .forward-msg');
         togAttr(bubble, 'data-liuli-card', isCard);
-        togAttr(bubble, 'data-liuli-non-bubble', isCard ||
-          (bubbleByCls && bubble.getElementsByClassName('market-face-element').length > 0) ||
-          !!bubble.querySelector(".market-face-element, [class*='lottie']"));
-        if (content) {
-          const hasText = typeof content.getElementsByClassName === 'function'
-            ? content.getElementsByClassName('text-element').length > 0
-            : !!content.querySelector('.text-element');
-          togAttr(content, 'data-liuli-has-text', hasText);
-        }
+        togAttr(bubble, 'data-liuli-non-bubble', isCard || isImageOnlyContent(bubble, stickerClasses));
+        const hasText = !!content && (typeof content.getElementsByClassName === 'function'
+          ? content.getElementsByClassName('text-element').length > 0
+          : !!content.querySelector?.('.text-element'));
+        togAttr(content, 'data-liuli-has-text', hasText);
         var name = byCls ? mc.getElementsByClassName('user-name')[0] || null : mc.querySelector('.user-name');
         if (!name) {
+          setAttr(bubble, 'data-liuli-named', null);
           togAttr(bubble, 'data-liuli-name-only-content', false);
           continue;
         }
-        if (!inside) {
+        const personalization = bubble.classList.contains('container--personalization');
+        togAttr(name, 'data-liuli-skin-name', personalization);
+        if (!inside || personalization) {
           // Return the same native node to its original grid position, including
           // its sibling order. A recycled row may no longer contain that home.
           var home = homes.get(name);
           if (home && mc.contains(home.parent)) {
             var next = home.next && home.next.parentNode === home.parent ? home.next : null;
-            if (name.parentNode !== home.parent || name.nextSibling !== next) home.parent.insertBefore(name, next);
-          } else if (name.parentElement !== mc) mc.appendChild(name);
+            if (name.parentNode !== home.parent || name.nextSibling !== next) moveName(name, home.parent, next);
+          } else if (bubble.contains(name)) moveName(name, mc, directWrapper);
           homes.delete(name);
           if (bubble.hasAttribute('data-liuli-named')) delete bubble.dataset.liuliNamed;
         } else {
           if (!bubble.contains(name)) {
             homes.set(name, { parent: name.parentNode, next: name.nextSibling });
-            bubble.insertBefore(name, bubble.firstChild);
+            moveName(name, bubble, bubble.firstChild);
           }
           if (bubble.dataset.liuliNamed !== '1') bubble.dataset.liuliNamed = '1';
         }
@@ -1789,6 +1816,16 @@
         const nextIsContent = !!nameNext?.classList?.contains('message-content');
         togAttr(name, 'data-liuli-name-before', nextIsContent);
         togAttr(bubble, 'data-liuli-name-only-content', nextIsContent && !nameNext.nextElementSibling);
+        const textHeader = nextIsContent && hasText;
+        let badge = false, time = false;
+        if (textHeader) for (const child of name.children) {
+          const classes = child.classList;
+          badge ||= classes.contains('q-tag') || classes.contains('group-member-label') || classes.contains('user-label');
+          time ||= classes.contains('send-time');
+          if (badge && time) break;
+        }
+        togAttr(name, 'data-liuli-name-badge', badge);
+        togAttr(name, 'data-liuli-name-time', time);
       }
       if (!mediaOnlyPass && !Array.isArray(root) && root?.querySelectorAll) {
         const msgs = elementsWithin(root, '.message');
@@ -1800,7 +1837,7 @@
       }
     } catch (e) {}
   }
-  function groupMessages(roots) {
+  function groupMessages(roots, layouts) {
     try {
       const rowCache = groupMessages.rowCache ??= new WeakMap();
       // TIM text-bubble classification. Declared inside the function so the
@@ -1815,7 +1852,7 @@
       for (const root of roots || []) {
         const container = root.closest?.('.message-container');
         if (container) dirty.add(container);
-        else for (const row of root.querySelectorAll('.message-container')) dirty.add(row);
+        else for (const row of root.getElementsByClassName?.('message-container') || root.querySelectorAll('.message-container')) dirty.add(row);
       }
       const rows = new WeakMap();
       const recycled = new Set();
@@ -1840,12 +1877,12 @@
         return '';
       }
       function adjacent(a, b) {
-        if (!a || !b || a.closest('.chat-msg-area') !== b.closest('.chat-msg-area')) return false;
-        var ra = recordOf(a), rb = recordOf(b);
+        if (a.area !== b.area) return false;
+        var ra = a.record, rb = b.record;
         var ta = Number(ra && ra.msgTime), tb = Number(rb && rb.msgTime);
         // A time difference alone does not split consecutive sender rows.
         if (ta > 0 && tb > 0 && tb < ta) return false;
-        var rowA = a.closest('.ml-item'), rowB = b.closest('.ml-item');
+        var rowA = a.wrapper, rowB = b.wrapper;
         if (rowA && rowB && rowA !== rowB && rowA.nextElementSibling !== rowB) return false;
         return true;
       }
@@ -1856,12 +1893,14 @@
         // independent; avatar/sender groups are resolved separately below.
         var timText = false;
         if (mode === 'tim') {
-          var bubble = mc.querySelector('.msg-content-container');
+          const layout = layouts?.get(mc);
+          var bubble = layout ? layout.bubble : mc.querySelector('.msg-content-container');
           // The bubble's own class list decides the media/voice/card cases and
           // is far cheaper than walking the content subtree, so it is tested
           // first: those rows skip both descendant queries entirely.
           if (bubble && !bubble.matches(TIM_NON_TEXT_BUBBLE)) {
-            var content = bubble.querySelector(':scope > .message-content');
+            var content = layout?.content?.parentElement === bubble
+              ? layout.content : bubble.querySelector(':scope > .message-content');
             if (content) {
               // Native inline QQ faces can be direct children of message-content,
               // with no text-element or textContent. They share text-bubble shape;
@@ -1877,9 +1916,13 @@
         }
         return { key: keyOf(mc, record), record, timText: !!timText, area, wrapper, rowId: wrapper?.id, mode };
       }
-      function infoOf(mc) {
-        if (rows.has(mc)) return rows.get(mc);
-        const area = mc.closest('.chat-msg-area'), wrapper = mc.closest('.ml-item');
+      function infoOf(mc, wrapper, area) {
+        const resolved = rows.get(mc);
+        if (resolved) return resolved;
+        if (!wrapper) {
+          area = mc.closest('.chat-msg-area');
+          wrapper = mc.closest('.ml-item');
+        }
         let row = rowCache.get(mc);
         if (row && (row.wrapper !== wrapper || row.rowId !== wrapper?.id)) recycled.add(mc);
         if (!roots?.length || dirty.has(mc) || !row?.record || row.mode !== mode ||
@@ -1891,6 +1934,7 @@
         return row;
       }
       const mounted = new Map();
+      const direct = new Set();
       function containerOf(row) {
         if (!row?.matches('.ml-item')) return null;
         if (!mounted.has(row)) {
@@ -1912,6 +1956,9 @@
               }
             }
             if (found) {
+              if (!message.classList.contains('ml-item') && !message.classList.contains('chat-msg-area') &&
+                  (found.parentElement === message || (!found.parentElement.classList.contains('ml-item') &&
+                    !found.parentElement.classList.contains('chat-msg-area')))) direct.add(row);
               mounted.set(row, found);
               return found;
             }
@@ -1920,43 +1967,55 @@
           // Nested or unusual layouts keep the original document-order pass.
           if (containers.length > 1) throw new Error('Ambiguous message row');
           mounted.set(row, containers[0] || null);
+          if (containers[0]?.parentElement === row) direct.add(row);
         }
         return mounted.get(row);
       }
       function localRows() {
         if (!roots?.length) return null;
-        const affected = new Set(), lists = new Set();
-        const add = row => { const mc = containerOf(row); if (mc) affected.add(mc); };
+        const affected = new Map(), lists = new Map();
+        const add = (row, area) => { if (containerOf(row)) affected.set(row, area); };
         try {
           for (const root of roots) {
-            const row = root.closest?.('.ml-item'), list = row?.parentElement;
+            const row = root.classList?.contains('ml-item') ? root : root.closest?.('.ml-item');
+            const list = row?.parentElement;
             if (!list?.matches('.ml-list') || initialized.get(list) !== mode) return null;
-            lists.add(list);
-            add(row);
-            add(row.previousElementSibling);
-            add(row.nextElementSibling);
+            if (!lists.has(list)) lists.set(list, list.closest('.chat-msg-area'));
+            const area = lists.get(list);
+            add(row, area);
+            add(row.previousElementSibling, area);
+            add(row.nextElementSibling, area);
           }
           // The native history can grow while the opposite edge is still mounted.
-          for (const list of lists) {
-            add(list.firstElementChild);
-            add(list.lastElementChild);
+          for (const [list, area] of lists) {
+            add(list.firstElementChild, area);
+            add(list.lastElementChild, area);
           }
-          const neighborsOf = mc => {
-            const { wrapper } = infoOf(mc);
-            const previous = containerOf(wrapper.previousElementSibling);
-            const next = containerOf(wrapper.nextElementSibling);
-            for (const neighbor of [previous, next]) {
-              if (neighbor) infoOf(neighbor);
-            }
+          const infoAt = (mc, row, area) => direct.has(row) && !mc.classList.contains('chat-msg-area') && !mc.classList.contains('ml-item')
+            ? infoOf(mc, row, row.classList.contains('chat-msg-area') ? row : area) : infoOf(mc);
+          const neighborsOf = (row, area) => {
+            const mc = containerOf(row);
+            const { wrapper } = infoAt(mc, row, area);
+            if (wrapper !== row) throw new Error('Nested virtual row');
+            const previousRow = row.previousElementSibling, nextRow = row.nextElementSibling;
+            const previous = containerOf(previousRow), next = containerOf(nextRow);
+            if (previous) infoAt(previous, previousRow, area);
+            if (next) infoAt(next, nextRow, area);
             return [mc, previous, next];
           };
-          const work = [...affected].map(neighborsOf);
+          const work = [];
+          for (const [row, area] of affected) work.push(neighborsOf(row, area));
           for (const mc of recycled) {
-            const row = neighborsOf(mc);
-            for (const neighbor of row) {
-              if (!neighbor || affected.has(neighbor)) continue;
-              affected.add(neighbor);
-              work.push(neighborsOf(neighbor));
+            const { wrapper } = infoOf(mc);
+            if (containerOf(wrapper) !== mc) return null;
+            for (const neighbor of neighborsOf(wrapper, lists.get(wrapper.parentElement))) {
+              if (!neighbor) continue;
+              const info = infoOf(neighbor);
+              if (affected.has(info.wrapper)) continue;
+              if (info.wrapper?.parentElement !== wrapper.parentElement) return null;
+              const listArea = lists.get(info.wrapper.parentElement);
+              affected.set(info.wrapper, listArea);
+              work.push(neighborsOf(info.wrapper, listArea));
             }
           }
           return work;
@@ -2008,25 +2067,37 @@
               String(recordOf(container)?.msgId) === String(other.msgId)) visible = container;
         }
         if (visible) return !shape || canGroup(visible);
-        // Offscreen records have no DOM classification. Only positively known
-        // ordinary text/inline faces extend an edge; system and unknown media
-        // payloads must never be inferred from their sender or msgType alone.
-        return Number(other.msgType) === 2 && Array.isArray(other.elements) && other.elements.length > 0 &&
-          !(Number(other.recallTime) > 0) && other.elements.every(element =>
-            (Number(element.elementType) === 1 && typeof element.textElement?.content === 'string' && element.textElement.content.trim()) ||
-            (Number(element.elementType) === 6 && element.faceElement && typeof element.faceElement === 'object'));
+        // Offscreen pictures and market faces still share avatar groups. Only
+        // text and inline faces may extend a TIM text shape without mounted DOM.
+        const textShape = mode === 'tim' && shape;
+        const type = Number(other.msgType);
+        return (type === 2 || (!textShape && type === 17)) && Array.isArray(other.elements) && other.elements.length > 0 &&
+          !(Number(other.recallTime) > 0) && other.elements.every(element => {
+            switch (Number(element.elementType)) {
+              case 1: return type === 2 && typeof element.textElement?.content === 'string' && !!element.textElement.content.trim();
+              case 6: return type === 2 && !!element.faceElement && typeof element.faceElement === 'object';
+              case 2: return !textShape && type === 2 && !!element.picElement && typeof element.picElement === 'object';
+              case 11: return !textShape && type === 17 && !!element.marketFaceElement && typeof element.marketFaceElement === 'object';
+              default: return false;
+            }
+          });
       }
       var states = [];
       for (const [mc, previous, next] of work) {
         const info = infoOf(mc), { key, timText } = info;
-        const prevSameSender = key && previous && infoOf(previous).key === key && adjacent(previous, mc);
-        const nextSameSender = key && next && infoOf(next).key === key && adjacent(mc, next);
+        const prevInfo = previous && infoOf(previous), nextInfo = next && infoOf(next);
+        const prevSameSender = key && prevInfo?.key === key && adjacent(prevInfo, info);
+        const nextSameSender = key && nextInfo?.key === key && adjacent(info, nextInfo);
+        // Local neighbors came from the immediate DOM siblings. Only a missing
+        // container can still be a virtual edge (or a mounted divider).
+        const maybePreviousEdge = !local || !previous;
+        const maybeNextEdge = !local || !next;
         var avatarGroup = null;
         if (mode === 'tim') {
           // Avatar groups span native media as TG does; TIM text shapes remain
           // independent so images/files/voice never acquire connected corners.
-          var prevAvatar = key && (prevSameSender || nativeBoundary(info, 'previous', false));
-          var nextAvatar = key && (nextSameSender || nativeBoundary(info, 'next', false));
+          var prevAvatar = key && (prevSameSender || (maybePreviousEdge && nativeBoundary(info, 'previous', false)));
+          var nextAvatar = key && (nextSameSender || (maybeNextEdge && nativeBoundary(info, 'next', false)));
           avatarGroup = !key ? '' : prevAvatar ? (nextAvatar ? 'mid' : 'last') : (nextAvatar ? 'first' : 'single');
         }
         if (!key) {
@@ -2034,8 +2105,8 @@
           continue;
         }
         var grouped = canGroup(mc);
-        var prevSame = grouped && ((prevSameSender && canGroup(previous)) || nativeBoundary(info, 'previous', true));
-        var nextSame = grouped && ((nextSameSender && canGroup(next)) || nativeBoundary(info, 'next', true));
+        var prevSame = grouped && ((prevSameSender && canGroup(previous)) || (maybePreviousEdge && nativeBoundary(info, 'previous', true)));
+        var nextSame = grouped && ((nextSameSender && canGroup(next)) || (maybeNextEdge && nativeBoundary(info, 'next', true)));
         var g;
         if (!prevSame && !nextSame) g = 'single';
         else if (!prevSame && nextSame) g = 'first';
@@ -2500,11 +2571,12 @@
   }
   function prepareMessageLayout(roots, options) {
     const transcripts = options?.transcripts !== undefined ? options.transcripts : collectMessageTranscripts(roots, options);
+    const layouts = llModeCfg.chatStyle === 'tim' ? new WeakMap() : null;
     for (const root of roots) {
       syncPictureRatios(root);
-      moveSenderIntoBubble(root, transcripts);
+      moveSenderIntoBubble(root, transcripts, false, layouts);
     }
-    groupMessages(roots);
+    groupMessages(roots, layouts);
   }
   function liuliMessagePass(roots) {
     window.__liuliVoiceLayout?.refresh(roots);
@@ -3464,26 +3536,24 @@
     const contentRows = '.ml-item, .message, .message-container, .group-user, .recent-contact-item';
     const layoutProperties = /^(?:transform|translate|rotate|scale|transform-origin|position|inset(?:-(?:block|inline)(?:-(?:start|end))?)?|top|right|bottom|left|(?:min-|max-)?(?:width|height|inline-size|block-size)|(?:margin|padding)(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?|flex(?:-(?:basis|grow|shrink|direction|wrap))?|(?:row-|column-)?gap|align-(?:items|self|content)|justify-(?:items|self|content)|order|will-change|contain|content-visibility|overflow(?:-[xy])?)$/;
     const oldStyle = document.createElement('i').style;
+    const textSelector = TEXT_SELECTORS.join(',');
 
     function elementOf(node) {
       return node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
     }
-    function isThemeUi(element) {
-      if (!element) return true;
-      const tag = element.tagName;
-      if (tag === 'STYLE' || tag === 'SCRIPT') return true;
-      for (let node = element; node; node = node.parentElement) {
-        const id = node.id;
-        if (id && themeUiIds.has(id)) return true;
-        const cls = node.className;
-        if (typeof cls === 'string' && cls && cls.indexOf('liuli-') >= 0) {
-          for (const name of themeUiClasses) if (cls.indexOf(name) >= 0) return true;
-        }
-      }
-      return false;
+    function inThemeUi(element, cache) {
+      if (!element) return false;
+      const cached = cache.get(element);
+      if (cached !== undefined) return cached;
+      const cls = element.className;
+      const result = (element.id && themeUiIds.has(element.id)) ||
+        (typeof cls === 'string' && cls.includes('liuli-') && themeUiClasses.some(name => cls.includes(name))) ||
+        inThemeUi(element.parentElement, cache);
+      cache.set(element, result);
+      return result;
     }
-    function isVirtualContainer(element) {
-      if (!element.closest(virtualScopes) || element.closest(contentRows)) return false;
+    function isVirtualContainer(element, context) {
+      if (!context.virtual || context.contentRow) return false;
       // `querySelector(contentRows)` is the expensive half (measured ~18 µs per
       // call vs ~8 µs for each closest() and ~0.3 µs for textContent). A node
       // with no element children cannot contain a row, so the cheap check
@@ -3535,17 +3605,18 @@
     const layoutScopes = '.chat-func-bar, .sidebar__nav, .sidebar__menu, .aio-right-click-menu, .window-control-area';
     const geometryScopes = '.chat-input-area, .expression-panel';
     const descendantScopes = [structure, messageScopes, memberScopes, contactScopes, layoutScopes, geometryScopes].join(', ');
-    function classify(element, descendants = false, contentChanged = true) {
-      if (!descendants && contentChanged && element.closest?.('.chat-msg-area')) {
+    function classify(element, context, descendants = false, contentChanged = true) {
+      if (!descendants && contentChanged && context.chat) {
         work.add('messages');
         return false;
       }
       // Detached wrappers may still contain relevant UI; reject only subtrees with no matching descendant.
-      const scan = descendants && element.querySelector(descendantScopes);
+      const scan = descendants && element.firstElementChild && element.querySelector(descendantScopes);
       const touches = selector => element.closest(selector) || (scan && element.querySelector(selector));
       if (contentChanged && !work.has('messages') && touches(messageScopes)) work.add('messages');
       if (contentChanged && !work.has('members') && touches(memberScopes)) work.add('members');
-      if (contentChanged && !work.has('contacts') && touches(contactScopes)) work.add('contacts');
+      if (contentChanged && !work.has('contacts') &&
+          (context.contact || (scan && element.querySelector(contactScopes)))) work.add('contacts');
       if (!work.has('layout') && touches(layoutScopes)) work.add('layout');
       if (!work.has('geometry') && touches(geometryScopes)) work.add('geometry');
       // The caller uses this return value even when structure work is already queued.
@@ -3655,7 +3726,45 @@
     };
     const messageLayoutRoot = element => element.closest('.ml-item') || element.closest('.message-container');
     const transcriptOptions = { deferRectReads: true, transcriptRoots: deferredTranscriptRoots };
-    const observer = new MutationObserver(records => {
+    let senderMoves = new WeakMap(), clearMovesQueued = false;
+    function moveSender(name, parent, before) {
+      const beforePrevious = before ? before.previousSibling : parent.lastChild;
+      const move = {
+        source: name.parentNode, sourcePrevious: name.previousSibling, sourceNext: name.nextSibling,
+        parent, previous: beforePrevious === name ? name.previousSibling : beforePrevious, next: before,
+        seen: 0, earlier: senderMoves.get(name)
+      };
+      parent.insertBefore(name, before);
+      senderMoves.set(name, move);
+      if (!clearMovesQueued) {
+        clearMovesQueued = true;
+        queueMicrotask(() => { senderMoves = new WeakMap(); clearMovesQueued = false; });
+      }
+    }
+    function isSenderMove(record, avatar = false) {
+      if (!clearMovesQueued || record.type !== 'childList' || record.addedNodes.length + record.removedNodes.length !== 1) return false;
+      const added = record.addedNodes.length;
+      // Each observer receives its own records. Match one exact edge per move
+      // and leave mixed records and later edits to the same row in the queue.
+      const bit = (avatar ? 2 : 1) << (added ? 2 : 0);
+      for (let move = senderMoves.get(added ? record.addedNodes[0] : record.removedNodes[0]); move; move = move.earlier) {
+        if (!(move.seen & bit) &&
+            record.target === (added ? move.parent : move.source) &&
+            record.previousSibling === (added ? move.previous : move.sourcePrevious) &&
+            record.nextSibling === (added ? move.next : move.sourceNext)) {
+          move.seen |= bit;
+          return true;
+        }
+      }
+      return false;
+    }
+    function takeLayoutRecords() {
+      if (clearMovesQueued) window.__liuliAvatarCompactTrack?.drainSenderMoves?.();
+      return observer.takeRecords().filter(record => !isSenderMove(record) &&
+        !(record.attributeName === 'style' &&
+          changedStyleProperties(record, record.target).every(name => name === '--ll-picture-ratio')));
+    }
+    function handleRecords(records) {
       if (disposed) return;
       if (document.hidden) {
         deferHidden();
@@ -3663,25 +3772,58 @@
       }
       const memberChildRecords = [];
       const earlyRoots = new Set();
+      const invalidSubtrees = new Set(), invalidShallow = new Set();
+      const themeUi = new WeakMap(), contexts = new WeakMap(), classifiedSubtrees = new Set();
+      const virtualTargets = new WeakMap();
+      const outside = { chat: false, row: null, container: null, contact: false, virtual: false, contentRow: false };
+      const isThemeUi = element => !element || element.tagName === 'STYLE' || element.tagName === 'SCRIPT' || inThemeUi(element, themeUi);
+      function contextOf(element) {
+        if (!element) return outside;
+        const cached = contexts.get(element);
+        if (cached) return cached;
+        const parent = contextOf(element.parentElement), classes = element.classList;
+        const chat = parent.chat || classes.contains('chat-msg-area');
+        const row = classes.contains('ml-item') ? element : parent.row;
+        const container = classes.contains('message-container') ? element : parent.container;
+        const contact = parent.contact || classes.contains('recent-contact');
+        const virtual = parent.virtual || chat || contact || classes.contains('group-member');
+        const contentRow = parent.contentRow || !!(row || container) || classes.contains('message') ||
+          classes.contains('group-user') || classes.contains('recent-contact-item');
+        const context = chat === parent.chat && row === parent.row && container === parent.container &&
+          contact === parent.contact && virtual === parent.virtual && contentRow === parent.contentRow
+          ? parent : { chat, row, container, contact, virtual, contentRow };
+        contexts.set(element, context);
+        return context;
+      }
+      function virtualTarget(element, context) {
+        let result = virtualTargets.get(element);
+        if (result === undefined) {
+          result = isVirtualContainer(element, context);
+          virtualTargets.set(element, result);
+        }
+        return result;
+      }
       const stageMessageLayout = (element, added = false) => {
         if (!element.isConnected) return false;
-        const row = messageLayoutRoot(element);
+        const context = contextOf(element);
+        const row = context.row || context.container;
         if (row) {
-          if (!inChatMsgArea(row)) return false;
+          if (!contextOf(row).chat) return false;
           earlyRoots.add(row);
           return true;
         }
         if (added && element.firstElementChild && element.querySelector('.ml-item, .message-container') &&
-            (inChatMsgArea(element) || element.querySelector('.chat-msg-area'))) {
+            (context.chat || element.querySelector('.chat-msg-area'))) {
           earlyRoots.add(element);
         }
         return false;
       };
       const checkTranscriptVisibility = target => {
-        if (llModeCfg.hideImageNames !== true || !inChatMsgArea(target)) return false;
+        const context = contextOf(target);
+        if (llModeCfg.hideImageNames !== true || !context.chat) return false;
         if (target.closest('.ptt-message, .ptt-message__container, .ptt-element') ||
             target.getElementsByClassName('ptt-element__bottom-area-text').length) {
-          if (messageLayoutRoot(target)) return true;
+          if (context.row || context.container) return true;
           collectMessageTranscripts([target], transcriptOptions);
         }
         return false;
@@ -3689,10 +3831,14 @@
       let forwardChanged = false;
       let shellChanged = false;
       for (const record of records) {
+        if (isSenderMove(record)) continue;
         const target = elementOf(record.target);
+        const attribute = record.attributeName;
+        if (attribute && record.oldValue === target.getAttribute(attribute)) continue;
         if (isThemeUi(target)) continue;
+        const context = contextOf(target);
         if (record.type === 'childList' && record.addedNodes.length &&
-            !target.classList?.contains('ml-list') && !inChatMsgArea(target)) {
+            !target.classList?.contains('ml-list') && !context.chat) {
           memberChildRecords.push(record);
         }
         if (!shellChanged && record.type === 'attributes' && record.attributeName === 'class') {
@@ -3715,11 +3861,7 @@
         }
         let contentChanged = true;
         if (record.type === 'attributes') {
-          if (
-            target === document.body ||
-            record.oldValue === target.getAttribute(record.attributeName)
-          )
-            continue;
+          if (target === document.body) continue;
           if (record.attributeName === 'hidden' && !checkTranscriptVisibility(target)) continue;
           if (record.attributeName === 'class') {
             if (contactPanes.has(target) && !target.classList.contains(contactPaneClass)) work.add('contactPanes');
@@ -3730,7 +3872,7 @@
             }
             // Virtual wrappers toggle presentation classes while scrolling. Keep
             // actual row/scope identity changes observable, including recycled rows.
-            if (!target.matches(virtualScopes) && isVirtualContainer(target) &&
+            if (!target.matches(virtualScopes) && virtualTarget(target, context) &&
                 containerRoles(record.oldValue) === containerRoles(target.getAttribute('class'))) {
               checkTranscriptVisibility(target);
               continue;
@@ -3738,12 +3880,12 @@
             if (target.classList.contains('chat-msg-area') && !/(?:^|\s)chat-msg-area(?:\s|$)/.test(record.oldValue || '')) {
               stageMessageLayout(target, true);
             }
-            if (llModeCfg.hideImageNames === true && !messageLayoutRoot(target)) checkTranscriptVisibility(target);
+            if (llModeCfg.hideImageNames === true && !context.row && !context.container) checkTranscriptVisibility(target);
           } else if (record.attributeName === 'style') {
             const properties = changedStyleProperties(record, target);
             if (!properties.length) continue;
             if (properties.every(name => layoutProperties.test(name)) &&
-                (isVirtualContainer(target) || target.matches('.avatar-span')))
+                (virtualTarget(target, context) || target.matches('.avatar-span')))
               continue;
             // Inline style alone normally cannot change message content. Voice
             // transcription can be revealed by toggling its native container.
@@ -3761,7 +3903,7 @@
             for (const node of record.addedNodes) {
               const element = elementOf(node);
               if (isThemeUi(element) || !element.isConnected) continue;
-              colors.invalidate(element);
+              invalidSubtrees.add(element);
               roots.add(element);
               stageMessageLayout(element, true);
               if (element.classList?.contains('ml-item')) addedMessages.add(element);
@@ -3790,16 +3932,18 @@
           const nodes = [...record.addedNodes, ...record.removedNodes];
           // Removed text nodes have no parent; their mutation target still identifies the row.
           if (!nodes.some(node => node.nodeType === Node.TEXT_NODE || !isThemeUi(elementOf(node)))) continue;
-          colors.invalidate(target, false);
-          if (!record.addedNodes.length && ((!target.children.length && target.textContent.trim()) || target.matches(TEXT_SELECTORS.join(',')))) roots.add(target);
+          invalidShallow.add(target);
+          if (!record.addedNodes.length && ((!target.children.length && target.textContent.trim()) || target.matches(textSelector))) roots.add(target);
           if (target.classList.contains('contact-layout__right-area')) work.add('contactPanes');
-          const chatTarget = inChatMsgArea(target);
+          const chatTarget = context.chat;
           for (const node of nodes) {
             if (node.nodeType !== Node.ELEMENT_NODE || isThemeUi(node)) continue;
             if (!chatTarget && !work.has('contactPanes') && (node.matches(contactPaneRoles) || node.querySelector(contactPaneRoles))) {
               work.add('contactPanes');
             }
-            if (classify(node, true)) {
+            if (classifiedSubtrees.has(node)) continue;
+            classifiedSubtrees.add(node);
+            if (classify(node, contextOf(node), true)) {
               forwardChanged = true;
               if (!shellChanged && (node.matches(shellSelector) || node.querySelector(shellSelector))) shellChanged = true;
             }
@@ -3807,7 +3951,7 @@
           for (const node of record.addedNodes) {
             const element = elementOf(node);
             if (isThemeUi(element) || !element.isConnected) continue;
-            colors.invalidate(element);
+            invalidSubtrees.add(element);
             roots.add(element);
             stageMessageLayout(element, true);
             const hasRow = element.classList?.contains('ml-item');
@@ -3832,12 +3976,13 @@
             }
           }
         } else {
-          if (record.type === 'characterData' || ['style', 'class', 'id'].includes(record.attributeName)) colors.invalidate(target);
+          if (record.type === 'characterData' || ['style', 'class', 'id'].includes(record.attributeName)) invalidSubtrees.add(target);
           roots.add(target);
           if (contentChanged) stageMessageLayout(target);
         }
-        classify(target, false, contentChanged);
+        classify(target, context, false, contentChanged);
       }
+      if (invalidSubtrees.size || invalidShallow.size) colors.invalidateBatch(invalidSubtrees, invalidShallow);
       if (earlyRoots.size) {
         const changedRows = topLevelRoots([...earlyRoots]);
         prepareMessageLayout(changedRows, transcriptOptions);
@@ -3846,7 +3991,8 @@
           preparedMessageRoots.add(root);
         }
         work.add('messages');
-        observer.takeRecords();
+        const remaining = takeLayoutRecords();
+        if (remaining.length) queueMicrotask(() => handleRecords(remaining));
       }
       if (shellChanged) syncShellMarkers();
       if (memberChildRecords.length) {
@@ -3854,7 +4000,8 @@
       }
       if (forwardChanged) syncForwardBars();
       if (roots.size || work.size || deferredTranscriptRoots.size) schedule();
-    });
+    }
+    const observer = new MutationObserver(handleRecords);
     const resize = new ResizeObserver(() => onGeometry());
     function bindGeometry() {
       const next = ['.chat-input-area', '.msg-input', '.chat-msg-area']
@@ -3884,6 +4031,7 @@
       addedMessages.clear();
       const prepared = new Set(preparedMessageRoots);
       preparedMessageRoots.clear();
+      let layoutRecords;
       try {
         const msgRoots = pending.has('messages') ? topLevelRoots([
           ...changedMessages,
@@ -3924,7 +4072,11 @@
           keepWindowControlsVisible();
         }
         if (pending.has('messages')) {
-          if (unprepared.length) prepareMessageLayout(unprepared, { transcripts });
+          if (unprepared.length) {
+            observer.takeRecords();
+            prepareMessageLayout(unprepared, { transcripts });
+            layoutRecords = takeLayoutRecords();
+          }
           liuliMessagePass(msgRoots);
           llMotionPass(added);
         }
@@ -3949,6 +4101,7 @@
       } finally {
         observer.takeRecords();
         flushing = false;
+        if (layoutRecords?.length) queueMicrotask(() => handleRecords(layoutRecords));
       }
     }
     function refreshPage() {
@@ -3996,6 +4149,7 @@
     window.addEventListener('storage', onStorage);
     const api = {
       refresh: refreshPage,
+      moveSender, isSenderMove,
       dispose() {
         if (disposed) return;
         disposed = true;

@@ -14,7 +14,7 @@
   const scrollerSelector = '.chat-msg-area #ml-root';
   const mode = () => document.body.dataset.liuliAvatarPosition === 'bottom' && document.body.dataset.liuliChatStyle;
   const maxSampleRetries = 3;
-  const stats = { passes: 0, fullPasses: 0, rowsInspected: 0, reused: 0, requested: 0, abandoned: 0, measures: 0, updates: 0, clears: 0, writes: 0 };
+  const stats = { passes: 0, fullPasses: 0, rowsInspected: 0, reused: 0, requested: 0, loadDirty: 0, abandoned: 0, measures: 0, updates: 0, clears: 0, writes: 0 };
   const tracks = new Map(), pending = new Map(), dirty = new Set();
   const candidates = new Map(), owners = new WeakMap(), measured = new Set();
   // Row identity survives virtual-list recycling only through its id, so the
@@ -25,6 +25,8 @@
   let scroller, list, activeMode, scheduled = false, disposed = false, remeasure = false;
   let discovery = true, rebuild = true, directRows = false;
   const areaSelector = '.chat-msg-area';
+  const groupKeyOf = theme => theme === 'tim' ? 'liuliAvatarG' : 'liuliG';
+  const grouped = group => group === 'first' || group === 'mid' || group === 'last';
 
   function schedule() {
     if (scheduled || disposed || document.hidden) return;
@@ -41,40 +43,61 @@
       if (target === scroller) remeasure = true;
       else if (measured.has(target)) { const row = target.closest('.ml-item'); if (row) dirty.add(row); }
     }
-    if (!document.hidden) refresh();
+    if (!document.hidden && (discovery || rebuild || remeasure || dirty.size)) refresh();
   });
 
+  function dirtyGroup(row, host) {
+    if (dirty.has(row)) return;
+    // Old owners always need revisiting, including a tail that became single.
+    if (!directRows || owners.has(row)) {
+      dirty.add(row);
+      return;
+    }
+    const cached = memberCache.get(row);
+    host ||= cached?.id === row.id && row.contains(cached.host)
+      ? cached.host : row.querySelector('.message-container');
+    if (grouped(host?.dataset[groupKeyOf(activeMode)])) dirty.add(row);
+  }
+
   function onMutations(records) {
-    for (const { target, type, addedNodes, removedNodes, previousSibling, nextSibling } of records) {
+    const page = window.__liuliPageObserver;
+    for (const record of records) {
+      const { target, type, addedNodes, removedNodes, previousSibling, nextSibling } = record;
+      if (type === 'childList' && page?.isSenderMove?.(record, true)) continue;
       if (target === list && type === 'childList') {
         for (let i = 0; i < addedNodes.length; i++) {
           const node = addedNodes[i];
           if (node.nodeType !== 1) continue;
-          if (node.classList?.contains('ml-item')) dirty.add(node);
+          if (node.classList?.contains('ml-item')) dirtyGroup(node);
           else if (node.querySelector?.('.ml-item')) rebuild = true;
         }
         for (let i = 0; i < removedNodes.length; i++) {
           const node = removedNodes[i];
           if (node.nodeType !== 1) continue;
-          if (node.classList?.contains('ml-item')) dirty.add(node);
+          if (node.classList?.contains('ml-item')) {
+            if (owners.has(node)) dirty.add(node);
+          }
           else if (node.querySelector?.('.ml-item')) rebuild = true;
         }
         for (const node of [previousSibling, nextSibling]) {
-          if (node?.matches?.('.ml-item')) dirty.add(node);
+          if (node?.matches?.('.ml-item')) dirtyGroup(node);
           else if (node?.querySelector?.('.ml-item')) rebuild = true;
         }
         continue;
       }
       const row = target.closest('.ml-item');
       if (row && list?.contains(row)) {
-        dirty.add(row);
+        // Primary grouping changes are reflected in their own attribute
+        // records, so ungrouped rows need no structural measurement.
+        const host = target.classList.contains('message-container') ? target : null;
+        dirtyGroup(row, host);
       } else if (type === 'childList') {
         // Ancestors can replace the scroller or list; descendants can wrap rows.
         if (list?.contains(target)) rebuild = true;
         else discovery = true;
       }
     }
-    schedule();
+    if (dirty.size || rebuild || discovery) schedule();
   }
 
   function rediscover() {
@@ -88,8 +111,13 @@
   }
 
   function onLoad(e) {
-    const row = e.target.closest?.('.ml-item');
-    if (!row || !list?.contains(row)) return;
+    const target = e.target;
+    if (target.tagName === 'IMG' &&
+        (target.closest('.avatar-span') || (target.hasAttribute('width') && target.hasAttribute('height') &&
+          target.closest('.user-name :is(.q-tag, .group-member-label, .user-label)')))) return;
+    const row = target.closest?.('.ml-item');
+    if (!row || !owners.has(row) || !list?.contains(row)) return;
+    stats.loadDirty++;
     dirty.add(row);
     schedule();
   }
@@ -256,7 +284,7 @@
       discovery = rebuild = true;
     }
     if (discovery || (list && !list.isConnected)) bindList(theme);
-    const groupKey = theme === 'tim' ? 'liuliAvatarG' : 'liuliG';
+    const groupKey = groupKeyOf(theme);
     const inspected = new Map();
     function memberOf(row) {
       if (!row?.matches('.ml-item') || !list?.contains(row)) return null;
@@ -288,7 +316,7 @@
       // must stay immutable: `collect()` compares member identity against the
       // previous track, and mutating a shared object would hide a group change.
       const group = member.host.dataset[groupKey];
-      return ['first', 'mid', 'last'].includes(group) ? { ...member, group } : null;
+      return grouped(group) ? { ...member, group } : null;
     }
     function collect(members, next) {
       if (members.length < 2) return;
@@ -392,6 +420,10 @@
   window.addEventListener('liuli-route', rediscover);
   window.addEventListener('pagehide', dispose, { once: true });
   window[key] = {
+    drainSenderMoves() {
+      const records = structure.takeRecords();
+      if (records.length) onMutations(records);
+    },
     refresh(invalidate) {
       if (invalidate === true) remeasure = true;
       if (!list?.isConnected) rediscover();

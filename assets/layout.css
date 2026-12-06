@@ -300,7 +300,10 @@ body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .wi
   box-shadow: var(--ll-shadow) !important;
   box-sizing: border-box !important;
 }
-body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .window-title-bar .window-control-area > * {
+/* :where() 保持原有优先级，避免盖过独立的关闭按钮悬停色。 */
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .window-title-bar :where(.window-control-area) > .window-control-area__btn,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .window-title-bar :where(.window-control-area) > .narrow-toggler,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .window-title-bar :where(.window-control-area) > .mini-fishing-entry {
   width: 34px !important;
   height: 26px !important;
   padding: 0 !important;
@@ -311,7 +314,9 @@ body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .wi
   color: var(--ll-on-glass-2) !important;
   transition: background-color 140ms ease, color 140ms ease !important;
 }
-body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .window-title-bar .window-control-area > *:hover {
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .window-title-bar :where(.window-control-area) > .window-control-area__btn:hover,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .window-title-bar :where(.window-control-area) > .narrow-toggler:hover,
+body[data-liuli-scope="main"][data-liuli-wide]:not([data-liuli-tb="native"]) .window-title-bar :where(.window-control-area) > .mini-fishing-entry:hover {
   background: rgba(var(--ll-brand-rgb), 0.14) !important;
   color: var(--ll-on-glass) !important;
 }

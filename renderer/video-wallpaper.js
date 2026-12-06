@@ -7,7 +7,8 @@
   const STORE = 'videos';
   const LIMIT = 100 * 1024 * 1024;
   const SCROLL_IDLE_MS = 220;
-  const CHAT_SCROLLERS = '.chat-msg-area, .chat-msg-area :is(#ml-root, .ml-root, .chat-msg-area__vlist, .ml-list, .q-scroll-view)';
+  const CONTENT_SCROLLERS = '.recent-contact, .recent-contact .q-scroll-view, ' +
+    '.chat-msg-area, .chat-msg-area :is(#ml-root, .ml-root, .chat-msg-area__vlist, .ml-list, .q-scroll-view)';
   const listeners = new AbortController();
   const { signal } = listeners;
   let layer = null;
@@ -112,7 +113,7 @@
     serial++;
     clearScrollPause();
     if (layer) {
-      document.removeEventListener('scroll', onChatScroll, true);
+      document.removeEventListener('scroll', onContentScroll, true);
       layer.pause();
       layer.removeAttribute('src');
       layer.load();
@@ -146,8 +147,8 @@
       layer.play().catch(() => { /* 自动播放被拒绝时保留首帧，用户操作后重试。 */ });
     }
   }
-  function onChatScroll(event) {
-    if (!event.isTrusted || !event.target.matches?.(CHAT_SCROLLERS) || playbackBlocked()) return;
+  function onContentScroll(event) {
+    if (!event.isTrusted || !event.target.matches?.(CONTENT_SCROLLERS) || playbackBlocked()) return;
     if (!scrollPausedUntil && layer.paused) return;
     scrollPausedUntil = performance.now() + SCROLL_IDLE_MS;
     if (!layer.paused) layer.pause();
@@ -204,7 +205,7 @@
     });
     host.appendChild(video);
     app.prepend(host);
-    document.addEventListener('scroll', onChatScroll, { capture: true, passive: true, signal });
+    document.addEventListener('scroll', onContentScroll, { capture: true, passive: true, signal });
     playback();
   }
   document.addEventListener('visibilitychange', playback, { signal });

@@ -87,6 +87,26 @@ const runtime = `(()=>{
     } else source.value=entries;
   };
   window.nativeUnchanged=()=>entries.every(entry=>entry.height===39&&entry.pos===39);
+  window.measureMediaBoundary=(kind, mode)=>{
+    window.configure(mode, 'outside');
+    const record = records[4], { msgType, elements } = record;
+    const content = nativeRows[4].querySelector('.message-content'), previous = content.innerHTML;
+    const picture = kind === 'picture';
+    record.msgType = picture ? 2 : 17;
+    record.elements = picture ? [{ elementType: 2, picElement: {} }] : [{ elementType: 11, marketFaceElement: {} }];
+    content.innerHTML = picture ? '<div class="pic-element"></div>' : '<div class="market-face-element"></div>';
+    try {
+      return [6, 4, 6].map(to => {
+        window.mount(0, to);
+        const { group, avatarGroup } = window.measure(3);
+        return [group, avatarGroup ?? null];
+      });
+    } finally {
+      Object.assign(record, { msgType, elements });
+      content.innerHTML = previous;
+      window.mount(0, 6);
+    }
+  };
   window.measureLocalGrouping=()=>{
     const rows = Array.from({ length: 120 }, (_, i) => {
       const row = nativeRows[0].cloneNode(true);
@@ -198,6 +218,12 @@ const runtime = `(()=>{
     assert.deepEqual(timeDivider, Array.from({ length:2 }, () => ({incremental:expectedGroups,full:expectedGroups})),
       'The floating time setting must not group messages across a native time divider');
     report.cases.push({ timeDivider });
+    for (const mode of ['tim', 'tg']) for (const kind of ['picture', 'market face']) {
+      const groups = await page.evaluate(([kind, mode]) => window.measureMediaBoundary(kind, mode), [kind, mode]);
+      assert.deepEqual(groups, Array.from({ length: 3 }, () => mode === 'tim' ? ['last', 'mid'] : ['mid', null]),
+        mode + ' changed grouping as a same-sender ' + kind + ' left or reentered the virtual window');
+      report.cases.push({ mode, kind, groups });
+    }
     await page.evaluate(() => window.configure('tim', 'outside'));
     for (const barrier of ['delete', 'system', 'unknown', 'peer']) {
       await page.evaluate(barrier => { window.setSource(barrier);window.mount(3, 7); }, barrier);
