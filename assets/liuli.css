@@ -202,6 +202,34 @@ body::after {
   background: transparent !important;
 }
 
+/* QQNT 9.9.36 的预设图写在外壳背景，调色盘的底色和纹理则有独立图层。
+ * 只处理实际窗口外壳和聊天里的装饰，设置页的缩略图和编辑预览使用自己的背景。 */
+body[data-liuli-theme='dsh']:is([data-liuli-scope='main'], [data-liuli-scope='setting'], [data-hash^='#/chat']) {
+  background-image: none !important;
+}
+body[data-liuli-theme='dsh'] > #app {
+  background-image: none !important;
+}
+body[data-liuli-theme='dsh'] #app :is(.global-container, .chat-container, .layout-container),
+body[data-liuli-theme='dsh'] #app :is(.global-container, .chat-container) > .container-content,
+body[data-liuli-theme='dsh'] #app .global-container :is(.sidebar-nav, .container-content-view),
+body[data-liuli-theme='dsh'][data-liuli-scope='setting'] #app .setting-layout > .setting-main {
+  background: transparent !important;
+}
+body[data-liuli-theme='dsh'] #app :is(.global-container, .chat-container, .layout-container)::before,
+body[data-liuli-theme='dsh'] #app :is(.global-container, .chat-container, .layout-container)::after {
+  background: transparent !important;
+}
+body[data-liuli-theme='dsh'] #app :is(.global-container, .chat-container, .layout-container, .setting-layout, .message-panel) >
+  .miracle-background,
+body[data-liuli-theme='dsh'] #app :is(.global-container, .chat-container, .layout-container, .setting-layout)
+  .q-miracle-background:not(:where(.super-palette *, .appearance-preview *, .q-abstract-appearance-preview *)),
+body[data-liuli-theme='dsh'] #app :is(.global-container, .chat-container, .layout-container) > .dark-mode-overlay,
+body[data-liuli-theme='dsh'] #app :is(.aio, .group-chat, .chat-header, .chat-msg-area, .chat-input-area) >
+  :is(.texture-background, .texture-background-wrapper, .q-miracle-background) {
+  display: none !important;
+}
+
 /* ════════════════════════════════════════════════════════════
  * 3. 会话列表项
  * ════════════════════════════════════════════════════════════ */

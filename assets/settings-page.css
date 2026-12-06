@@ -90,8 +90,8 @@
   margin-top: 2px !important;
 }
 
-/* 右侧设置项之间的线也去掉 */
-.setting-main [class*='item'],
+/* 去掉设置项之间的分割线，保留快捷键输入框的描边。 */
+.setting-main [class*='item']:not(:where(.shortcut-tab .item-container > .item-body)),
 .setting-main [class*='row'],
 .setting-main [class*='cell'] {
   border-top: none !important;
@@ -285,49 +285,20 @@
   }
 }
 
-/* ── 超级调色盘的缩略图占位（2026-11-22）──
- * QQ 的缩略图是 <img onerror="this.style='display: none;'">，
- * 预览图来自 qqpatch.gtimg.cn。CDN 不可达时（实测该域名 443 直接拒连）
- * 图片被 QQ 自己的 onerror 隐藏，卡片只剩 rgba(0,0,0,0.2) 的空白方块，
- * 看起来像主题坏了。
- * 这里给卡片补一层主题同款材质 + 居中图标，让「加载不出来」看起来是
- * 有意的占位而不是渲染错误。只在图片确实不可见时生效（:has 判断），
- * 图片正常加载时完全不影响。 */
-.setting-main .themes-item:not(#ll) {
-  background: var(--ll-noise), rgba(var(--ll-acrylic), 0.35) !important;
-  border-radius: 8px !important;
-  position: relative !important;
-  overflow: hidden !important;
+/* QQ 在缩略图 onerror 时隐藏 img，保留卡片背景和 ::after 选中标记。 */
+.setting-main .super-palette .themes-item:has(> img.preview:is([style*='display: none'], [style*='display:none']))::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-color: var(--ll-on-glass-2);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='4' width='20' height='16' rx='3'/%3E%3Ccircle cx='8' cy='9' r='1.3'/%3E%3Cpath d='M3 17l5-4 3 2 4-4 6 5'/%3E%3C/svg%3E") center / 24px no-repeat;
+  opacity: 0.65;
+  pointer-events: none;
 }
-/* 占位图标：图片加载失败时（QQ 自己的 onerror 把 img 设成 display:none），
- * 卡片只剩一块空白底色，看起来像主题坏了。
- * 这里给卡片本体加一层「图片」轮廓的渐变背景 —— 不用 ::after：
- * 实测 ::after 的 border / background 都算对了（30x22、top 37 left 53），
- * 但在这个 list-item 上渲染不出来（可能是 QQ 自己的层叠上下文）。
- * 直接画在卡片背景上最稳。
- * 注意图层顺序：background 简写里先写的在上层，所以图标必须写在
- * var(--ll-noise) 之前 —— 噪点是不透明 SVG，写在前面会把图标盖掉
- * （实测第一版就是这么失效的）。 */
-.setting-main .themes-item:not(#ll):has(> img.preview[style*='display: none']) {
-  background:
-    /* 斜线（山） */
-    linear-gradient(
-        to top right,
-        transparent calc(50% - 0.75px),
-        rgba(232, 226, 217, 0.3) calc(50% - 0.75px),
-        rgba(232, 226, 217, 0.3) calc(50% + 0.75px),
-        transparent calc(50% + 0.75px)
-      )
-      center / 30px 22px no-repeat,
-    /* 外框：横线 + 竖线 */
-    linear-gradient(rgba(232, 226, 217, 0.3), rgba(232, 226, 217, 0.3)) center / 30px 1.5px no-repeat,
-    linear-gradient(rgba(232, 226, 217, 0.3), rgba(232, 226, 217, 0.3)) center / 1.5px 22px no-repeat,
-    var(--ll-noise),
-    rgba(var(--ll-acrylic), 0.35) !important;
-}
-.setting-main .themes-item.is-active:not(#ll) {
-  outline: 2px solid var(--ll-brand) !important;
-  outline-offset: -2px !important;
+
+/* 「随心调」是盖在设置页上的独立全屏层。实色底隔开后方文字，保留琉璃纹理。 */
+.setting-main .super-palette .custom-area > .custom-theme {
+  background: var(--ll-noise), rgb(var(--ll-acrylic)) !important;
 }
 
 /* #77：设置页内联下拉触发器统一扁平样式，清除 layout.css/motion.css 误加的浮层投影与圆角叠层；
@@ -342,7 +313,8 @@ body .setting-main .q-pulldown-menu .q-pulldown-menu-wrapper:not(#ll) {
   box-shadow: none !important;
   animation: none !important;
 }
-body .setting-main .q-pulldown-menu-button:not(#ll) {
+body .setting-main .q-pulldown-menu-button:not(#ll),
+.setting-main .shortcut-tab .item-container > .item-body {
   background: rgba(var(--ll-on-glass-rgb), 0.06) !important;
   border: 1px solid var(--ll-stroke-2) !important;
   border-radius: 8px !important;
@@ -352,4 +324,38 @@ body .setting-main .q-pulldown-menu-button:not(#ll) {
 body .setting-main .q-pulldown-menu-button:not(#ll):hover:not(.is-disabled),
 body .setting-main .q-pulldown-menu-button:not(#ll):focus-visible {
   border-color: rgba(var(--ll-brand-rgb), 0.55) !important;
+}
+
+.setting-main .shortcut-tab .item-container > .item-body {
+  border-color: rgba(var(--ll-on-glass-rgb), 0.22) !important;
+}
+
+/* QQ 用 item-body-active 标记录入态，焦点仍在 body。 */
+.setting-main .shortcut-tab .item-container > .item-body:hover {
+  background-color: rgba(var(--ll-on-glass-rgb), 0.1) !important;
+  border-color: rgba(var(--ll-brand-rgb), 0.55) !important;
+}
+
+.setting-main .shortcut-tab .item-container > .item-body:is(.item-body-active, :focus-visible, :focus-within) {
+  background-color: rgba(var(--ll-brand-rgb), 0.1) !important;
+  border-color: var(--ll-brand) !important;
+  box-shadow: 0 0 0 1px rgba(var(--ll-brand-rgb), 0.25) !important;
+}
+
+.setting-main .shortcut-tab .item-container > .item-body > .item-body-suffix:has(> .q-icon) {
+  border-radius: 50%;
+  color: var(--ll-on-glass-2);
+}
+
+.setting-main .shortcut-tab .item-container > .item-body > .item-body-suffix:has(> .q-icon):hover {
+  background-color: rgba(var(--ll-on-glass-rgb), 0.12);
+  color: var(--ll-on-glass);
+}
+
+.setting-main .shortcut-tab .item-container:is(.is-disabled, [aria-disabled='true']) > .item-body,
+.setting-main .shortcut-tab .item-container > .item-body:is(.is-disabled, [aria-disabled='true']) {
+  background-color: rgba(var(--ll-on-glass-rgb), 0.06) !important;
+  border-color: rgba(var(--ll-on-glass-rgb), 0.22) !important;
+  box-shadow: none !important;
+  opacity: 0.55;
 }

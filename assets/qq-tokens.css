@@ -20,12 +20,19 @@
  *   border / divider  → outlineVariant
  *   overlay_*         → onSurface 低 alpha
  *
- * ─── 为什么放 body 而不是 :root ───────────────────────────
- * QQ 在 :root 定义这些值；body 特异性更高，且能覆盖
- * body[q-theme="dark"] 下的暗色定义。
+ * ─── 窗口和聊天区域的本地令牌 ───────────────────────────
+ * QQ 的调色盘还会在窗口外壳和聊天区单独定义 token。
+ * 在这些节点上也声明令牌，避免局部样式和内联变量截断继承。
  * ============================================================ */
 
-body {
+body,
+body[data-liuli-theme='dsh'],
+body[data-liuli-theme='dsh'] > #app,
+body[data-liuli-theme='dsh'] #app :is(
+  .global-container, .chat-container, .layout-container, .setting-layout,
+  .container-content, .container-content-view, .container-topbar, .sidebar-nav, .setting-main, .aio,
+  .chat-header, .chat-msg-area, .chat-input-area, .group-panel
+):not(:where(.super-palette *, .appearance-preview *)) {
   /* ── 文字 ── */
   --text_primary: var(--ll-on-glass) !important;
   --text_primary_light: var(--ll-on-glass-2) !important;
@@ -91,7 +98,7 @@ body {
   --overlay_pressed_brand: rgba(var(--ll-brand-rgb), 0.24) !important;
   --overlay_allblack_hover: rgba(var(--ll-tint-rgb), 0.06) !important;
   --overlay_allblack_pressed: rgba(var(--ll-tint-rgb), 0.1) !important;
-  --overlay_mask_standard: rgba(var(--ll-scrim-rgb), 0.5) !important;
+  --overlay_mask_standard: rgba(var(--ll-scrim-rgb), var(--ll-overlay-mask-alpha, 0.5)) !important;
   --overlay_mask_dark: rgba(var(--ll-scrim-rgb), 0.6) !important;
   --overlay_mask_aio: transparent !important;
 
@@ -194,7 +201,7 @@ body.q-theme-tokens-dark:not([data-liuli-dark='0']),
 body[data-liuli-dark='1'] {
   --text_black: var(--ll-on-glass) !important;
   --icon_black: var(--ll-on-glass) !important;
-  --overlay_mask_standard: rgba(var(--ll-scrim-rgb), 0.55) !important;
+  --ll-overlay-mask-alpha: 0.55;
 }
 
 /* ── QQ 旧版 token（连字符 / 下划线数字写法）──
@@ -237,7 +244,10 @@ body {
 }
 
 /* 原版气泡不重定义 QQ 的气泡专用 token。 */
-body:not([data-liuli-chat-style='classic']) {
+body:not([data-liuli-chat-style='classic']),
+body[data-liuli-theme='dsh']:not([data-liuli-chat-style='classic']) #app :is(
+  .global-container, .chat-container, .container-content-view, .aio, .chat-msg-area, .chat-input-area
+):not(:where(.super-palette *, .appearance-preview *)) {
   --bubble_guest: rgba(var(--ll-acrylic), calc(var(--ll-material-opacity) + 0.12)) !important;
   --bubble_guest_text: var(--ll-on-glass) !important;
   --bubble_host: rgba(var(--ll-brand-rgb), 0.22) !important;

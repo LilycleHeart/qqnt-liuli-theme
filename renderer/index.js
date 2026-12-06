@@ -52,6 +52,7 @@
     'pin-groups.css'
   ];
   const STYLE_ID = 'liuli-dsh-theme';
+  const WALLPAPER_STYLE_ID = 'liuli-wallpaper-style';
   const WALLPAPER = window.LiuliHost.wallpaper;
   const OPTIONAL_FILES = new Set(['wallpaper.css']);
   const DEFAULT_SOURCE = '#1d9bf0';
@@ -685,6 +686,31 @@
       (document.head || document.documentElement).appendChild(el);
     }
     return el;
+  }
+  function watchThemeStyleOrder() {
+    const head = document.head;
+    if (!head || typeof MutationObserver !== 'function') return;
+    const isExternalSheet = node => node.nodeType === 1 && !String(node.id || '').startsWith('liuli-') &&
+      node.matches('style, link[rel~="stylesheet"]');
+    const reorder = () => {
+      let lastSheet = head.lastElementChild;
+      while (lastSheet && !isExternalSheet(lastSheet)) lastSheet = lastSheet.previousElementSibling;
+      if (!lastSheet) return;
+      // QQ's lazy routes append stylesheets after boot. Keep the two theme sheets in
+      // cascade order. Our own moves and stylesheet text updates cannot re-run this pass.
+      for (const id of [STYLE_ID, WALLPAPER_STYLE_ID]) {
+        const style = document.getElementById(id);
+        if (style?.parentNode !== head) continue;
+        if (lastSheet.compareDocumentPosition(style) & Node.DOCUMENT_POSITION_PRECEDING)
+          head.appendChild(style);
+        lastSheet = style;
+      }
+    };
+    reorder();
+    new MutationObserver(records => {
+      if (!records.some(record => Array.from(record.addedNodes).some(isExternalSheet))) return;
+      reorder();
+    }).observe(head, { childList: true });
   }
   const STABLE_BODY_ATTRS = [
     'data-liuli-chat-style',
@@ -4737,10 +4763,10 @@
     };
   }
   function ensureWallpaperStyle() {
-    let el = document.getElementById('liuli-wallpaper-style');
+    let el = document.getElementById(WALLPAPER_STYLE_ID);
     if (!el) {
       el = document.createElement('style');
-      el.id = 'liuli-wallpaper-style';
+      el.id = WALLPAPER_STYLE_ID;
       document.head.appendChild(el);
     }
     return el;
@@ -5469,10 +5495,16 @@
     const m = llThemeMode();
     if (m === 'light') return false;
     if (m === 'dark') return true;
-    return (
-      document.body.classList.contains('q-theme-tokens-dark') ||
-      document.body.getAttribute('q-theme') === 'dark'
-    );
+    const { body, documentElement } = document;
+    for (const node of [body, documentElement]) {
+      const theme = node.getAttribute('q-theme');
+      if (theme === 'dark' || theme === 'light') return theme === 'dark';
+    }
+    for (const node of [body, documentElement]) {
+      if (node.classList.contains('q-theme-tokens-dark')) return true;
+      if (node.classList.contains('q-theme-tokens-light')) return false;
+    }
+    return false;
   }
   function llApplyMode(withTransition, x, y) {
     const run = function () {
@@ -5526,14 +5558,14 @@
   } catch (e) {}
   let llModeRefresh = null;
   try {
-    new MutationObserver(function () {
+    const observer = new MutationObserver(function () {
       if (llThemeMode() !== 'auto') return;
       const d = llIsDark() ? '1' : '0';
       if (document.body.dataset.liuliDark !== d) llApplyMode(false);
-    }).observe(document.body, {
-      attributes: true,
-      attributeFilter: ['q-theme', 'class']
     });
+    const options = { attributes: true, attributeFilter: ['q-theme', 'class'] };
+    observer.observe(document.body, options);
+    observer.observe(document.documentElement, options);
   } catch (e) {}
   const LL_WP_ADVICE_KEY = 'liuli-wp-advice-dismissed';
   let llModeAdviceRefresh = null;
@@ -6572,6 +6604,7 @@
       const bootWallpaper = loadWallpaperState();
       const wallpaperReady = bootWallpaper.src ? primeImageRatio(bootWallpaper.src) : null;
       renderWallpaper(bootWallpaper, 'boot');
+      watchThemeStyleOrder();
       try {
         installLayout(function () {
           llSyncPins();
