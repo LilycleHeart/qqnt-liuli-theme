@@ -35,7 +35,8 @@ function harness(initial = {}, extract = async () => '#aa3300') {
     document: { body: { dataset: {}, style: { setProperty: (key, value) => styles.set(key, value),
       removeProperty: key => styles.delete(key) }, toggleAttribute: (key, enabled) => enabled ? attrs.add(key) : attrs.delete(key) },
     querySelectorAll: () => [] },
-    window: { __liuliPaletteApplied: false, addEventListener: (name, callback) => listeners.set(name, callback),
+    window: { __liuliPaletteApplied: false, __liuliNameShadow: require('../renderer/name-shadow.js'),
+      addEventListener: (name, callback) => listeners.set(name, callback),
       LiuliMCU: { argbFromHex: seed => seed, themeFromSourceColor: seed => ({ seed }) } },
     localStorage: { setItem: (key, value) => writes.push({ key, value }) },
     extractSource: extract, llIsDark: () => false, loadRoles: () => ({ accent: 'tertiary' }),
@@ -58,6 +59,7 @@ function harness(initial = {}, extract = async () => '#aa3300') {
     'let llModeCfg = llNormalizeSettings(initial); let llSettingsApplied = true; let llSuppressBroadcast = false;',
     'const llPanelSettings = new Set([panel]); let paletteGeneration = 0;',
     functionSource('applyDynamicPalette'), functionSource('applySettings'), source.slice(storageStart, storageEnd),
+    functionSource('llSyncSettingControls'), functionSource('llSyncNameShadowControls'),
     'globalThis.api = { normalize: llNormalizeSettings, seed: llNormalizeColorSeed, apply: applySettings, palette: applyDynamicPalette, current: () => llModeCfg };'
   ].join('\n'), context);
   return { api: context.api, context, attrs, styles, writes, derived, listeners, panel, reflows };
@@ -751,6 +753,7 @@ test('llMarkdownPass renders inline markdown in forwarded windows and leaf forwa
     }
   };
   const ctx = {
+    window: { __liuliMarkdown: require('../renderer/markdown.js') },
     localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
     document: { body: root }
   };

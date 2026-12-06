@@ -20,6 +20,9 @@ const SCRIPTS = [
   'renderer/pin-groups.js',
   'renderer/video-wallpaper.js',
   'renderer/background-performance.js',
+  'renderer/latex.js',
+  'renderer/markdown.js',
+  'renderer/name-shadow.js',
   'renderer/index.js'
 ];
 const roots = new Map();

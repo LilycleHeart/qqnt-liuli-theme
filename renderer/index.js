@@ -976,7 +976,8 @@
     customColor: DEFAULT_SOURCE,
     showMessageTitles: true,
     showMessageIdentity: true,
-    truncateMessageNames: true
+    truncateMessageNames: true,
+    ...window.__liuliNameShadow?.toSettings()
   };
   const DIM_MAX = 0.8;
   const DIM_FALLBACK = 0.18;
@@ -998,6 +999,8 @@
     }
     cfg.nameFontSize = Math.min(cfg.nameFontSize, cfg.messageFontSize);
     cfg.titleFontSize = Math.min(cfg.titleFontSize, cfg.nameFontSize);
+    const nameShadow = window.__liuliNameShadow;
+    if (nameShadow) Object.assign(cfg, nameShadow.toSettings(nameShadow.fromSettings(cfg)));
     return cfg;
   }
   async function loadSettings() {
@@ -1077,6 +1080,19 @@
     const b = document.body;
     const cfg = llModeCfg || DEFAULT_SETTINGS;
     const dark = llIsDark();
+    const nameShadow = window.__liuliNameShadow;
+    if (nameShadow) {
+      const mode = cfg.nameShadowMode;
+      if (mode === 'default') delete b.dataset.liuliNameShadow;
+      else b.dataset.liuliNameShadow = mode;
+      if (mode === 'custom') {
+        b.style.setProperty('--ll-name-shadow', nameShadow.toCss(nameShadow.fromSettings(cfg), {
+          chatStyle: cfg.chatStyle, dark
+        }));
+      } else {
+        b.style.removeProperty('--ll-name-shadow');
+      }
+    }
     const shadow = Number(cfg.shadow);
     const s = isFinite(shadow) ? shadow : DEFAULT_SETTINGS.shadow;
     const k = dark ? 1 : 0.6;
@@ -1238,7 +1254,18 @@
     }
     llApplyPinGroups();
     // 只刷新显示，不触发 input/change，避免收到跨窗口更新后再次广播旧配置。
-    for (const control of document.querySelectorAll('[data-liuli-setting]')) {
+    llSyncSettingControls(document);
+    llSyncSettingDependencies();
+    llSyncColorSourceControls();
+    llSyncNameShadowControls(document);
+    if (paletteChanged) {
+      // A new generation also invalidates an older, still decoding wallpaper.
+      window.__liuliPaletteApplied = false;
+      applyDynamicPalette().catch(error => console.warn('[theme] palette failed:', error));
+    }
+  }
+  function llSyncSettingControls(root) {
+    for (const control of root.querySelectorAll('[data-liuli-setting]')) {
       const value = llModeCfg[control.dataset.liuliSetting];
       if (control.matches('input[type="range"]')) {
         control.value = value;
@@ -1248,16 +1275,11 @@
         if (output) output.textContent = value + (control.dataset.unit || 'px');
       } else {
         for (const button of control.querySelectorAll('button[data-setting-value]')) {
-          button.classList.toggle('is-active', button.dataset.settingValue === String(value));
+          const active = button.dataset.settingValue === String(value);
+          button.classList.toggle('is-active', active);
+          if (button.hasAttribute('aria-pressed')) button.setAttribute('aria-pressed', String(active));
         }
       }
-    }
-    llSyncSettingDependencies();
-    llSyncColorSourceControls();
-    if (paletteChanged) {
-      // A new generation also invalidates an older, still decoding wallpaper.
-      window.__liuliPaletteApplied = false;
-      applyDynamicPalette().catch(error => console.warn('[theme] palette failed:', error));
     }
   }
   function llSyncSettingDependencies() {
@@ -4162,12 +4184,10 @@
       }
     }
     function onStorage(event) {
-      if (disposed) return;
-      if (event.key === LL_MD_KEY) {
-        roots.add(document.body);
-        work.add('messages');
-        schedule();
-      }
+      if (disposed || (event.key !== LL_MD_KEY && event.key !== null)) return;
+      roots.add(document.body);
+      work.add('messages');
+      schedule();
     }
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('liuli-scope', refreshPage);
@@ -4206,9 +4226,9 @@
         shellMarkers.clear();
         measured = [];
         document.removeEventListener('visibilitychange', onVisibility);
+        window.removeEventListener('storage', onStorage);
         window.removeEventListener('liuli-scope', refreshPage);
         window.removeEventListener('resize', onGeometry);
-        window.removeEventListener('storage', onStorage);
         if (refreshInputGeometry === onGeometry) refreshInputGeometry = () => {};
         if (window.__liuliPageObserver === api) delete window.__liuliPageObserver;
       }
@@ -5995,6 +6015,7 @@
     '左侧边栏': ['快捷入口、导航与按钮显隐', false],
     '文字': ['字体与 Markdown 渲染', true],
     '消息文字层级': ['正文、昵称与头衔字号', true],
+    '昵称文字阴影': ['调整群成员昵称的阴影与颜色', true],
     '诊断': ['错误记录与诊断包导出', true]
   };
   // 只搬动现有节点；details 的开合不重建控件，也不写入主题设置。
@@ -6557,6 +6578,7 @@
         buildMarkdownControls(page);
         buildFontControls(page);
         buildMessageTypeControls(page, settings);
+        buildNameShadowControls(page, settings);
       },
       diag: buildDiagSection
     });
@@ -6696,7 +6718,6 @@
   };
   window.__liuliRenderSettings = onSettingWindowCreated;
   const LL_MD_KEY = 'liuli-md-render';
-  const LL_MD_TRIGGER = /`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\s][^*\n]*\*|~~[^~\n]+~~|\|\|[^|\n]+\|\|/;
   function llMdEnabled() {
     try {
       return localStorage.getItem(LL_MD_KEY) !== '0';
@@ -6704,21 +6725,9 @@
       return true;
     }
   }
-  function llInlineMarkdown(md) {
-    return md
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#x27;')
-      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*([^*\s][^*\n]*)\*/g, '<em>$1</em>')
-      .replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
-      .replace(/\|\|([^|\n]+)\|\|/g, '<span class="ll-spoiler">$1</span>')
-      .replace(/\n/g, '<br>');
-  }
   function llMarkdownPass(root = document.body) {
+    const markdown = window.__liuliMarkdown;
+    if (!markdown) return;
     try {
       const on = llMdEnabled();
       let els;
@@ -6742,31 +6751,9 @@
       } else {
         els = elementsWithin(root, '.ml-item .text-normal, .message-container .text-normal, .message-content .text-normal, .message-container .text-element, .forward-msg .fwd-content');
       }
-      for (let i = 0; i < els.length; i++) {
-        const el = els[i];
-        if (!on) {
-          if (el.__llMdSrc !== undefined) {
-            el.textContent = el.__llMdSrc;
-            el.__llMdSrc = undefined;
-            el.__llMdSeen = undefined;
-            const box = el.closest('.message-content, .msg-content-container, .forward-msg, .message-container') || el.parentElement;
-            if (box) box.classList.remove('ll-inline-md');
-          }
-          continue;
-        }
-        if (el.__llMdSrc === undefined && el.children && el.children.length > 0) continue;
-        const text = el.textContent;
-        if (el.__llMdSeen === text) continue;
-        if (!LL_MD_TRIGGER.test(text)) {
-          el.__llMdSeen = text;
-          el.__llMdSrc = undefined;
-          continue;
-        }
-        el.__llMdSrc = text;
-        el.innerHTML = llInlineMarkdown(text);
-        el.__llMdSeen = el.textContent;
-        const box = el.closest('.message-content, .msg-content-container, .forward-msg, .message-container') || el.parentElement;
-        if (box) box.classList.add('ll-inline-md');
+      for (const el of els) markdown.renderElement(el, on);
+      if (!on && root === document.body && root.getElementsByClassName) {
+        for (const box of Array.from(root.getElementsByClassName('ll-inline-md'))) box.classList.remove('ll-inline-md');
       }
     } catch (e) {}
   }
@@ -6792,6 +6779,7 @@
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'liuli-seg__item';
+      b.dataset.settingValue = p[0];
       b.textContent = p[1];
       b.addEventListener('click', function () {
         refresh(p[0]);
@@ -6804,18 +6792,204 @@
       const active = cur != null ? cur : value ? '1' : '0';
       Object.keys(btns).forEach(function (k) {
         btns[k].classList.toggle('is-active', k === active);
+        btns[k].setAttribute('aria-pressed', String(k === active));
       });
     }
     refresh();
     return row;
   }
+  function llSyncMarkdownControls() {
+    const value = llMdEnabled() ? '1' : '0';
+    for (const button of document.querySelectorAll('[data-liuli-markdown] button')) {
+      const active = button.dataset.settingValue === value;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+  }
+  window.addEventListener('storage', event => {
+    if (event.key !== LL_MD_KEY && event.key !== null) return;
+    if (document.hidden || !window.__liuliPageObserver) llMarkdownPass();
+    llSyncMarkdownControls();
+  });
+  function llSyncNameShadowControls(root) {
+    for (const controls of root.querySelectorAll('.liuli-name-shadow')) {
+      controls.hidden = llModeCfg.nameShadowMode !== 'custom';
+      const color = controls.querySelector('.liuli-name-shadow__color');
+      color.hidden = llModeCfg.nameShadowColorMode !== 'custom';
+      const hex = color.querySelector('input[type="text"]');
+      const picker = color.querySelector('input[type="color"]');
+      hex.value = llModeCfg.nameShadowColor;
+      hex.setCustomValidity('');
+      hex.setAttribute('aria-invalid', 'false');
+      color.querySelector('.liuli-color-error').textContent = '';
+      picker.value = llModeCfg.nameShadowColor;
+    }
+  }
+
+  function buildNameShadowControls(host, settings) {
+    const shadow = window.__liuliNameShadow;
+    if (!shadow) return;
+    const group = document.createElement('div');
+    group.className = 'liuli-panel__group';
+    group.textContent = '昵称文字阴影';
+    const section = document.createElement('div');
+    host.append(group, section);
+    const set = (key, value) => {
+      settings[key] = value;
+      applySettings(settings, true);
+    };
+    const choice = (parent, label, key, options) => {
+      const row = document.createElement('div');
+      row.className = 'liuli-wp-fit liuli-mode-row';
+      row.dataset.liuliSetting = key;
+      const text = document.createElement('span');
+      text.textContent = label;
+      const buttons = document.createElement('div');
+      buttons.className = 'liuli-seg';
+      buttons.setAttribute('role', 'group');
+      buttons.setAttribute('aria-label', label);
+      for (const [value, caption] of options) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'liuli-seg__item';
+        button.textContent = caption;
+        button.dataset.settingValue = value;
+        button.setAttribute('aria-pressed', 'false');
+        button.addEventListener('click', () => set(key, value));
+        buttons.appendChild(button);
+      }
+      row.append(text, buttons);
+      parent.appendChild(row);
+    };
+    choice(section, '阴影效果', shadow.settingsKeys.mode, [
+      ['default', '默认'], ['custom', '自定义'], ['off', '关闭']
+    ]);
+
+    const custom = document.createElement('div');
+    custom.className = 'liuli-name-shadow';
+    section.appendChild(custom);
+    const preview = document.createElement('div');
+    preview.className = 'liuli-roles-preview liuli-name-shadow__preview';
+    for (const [selfSide, badgeText, nameText, bodyText] of [
+      [false, 'LV100 群主', '示例昵称', '对方的消息'],
+      [true, '头衔', '我的昵称', '自己的消息']
+    ]) {
+      const msg = document.createElement('div');
+      msg.className = 'liuli-name-shadow__msg' + (selfSide ? ' liuli-name-shadow__msg--self' : '');
+      const sender = document.createElement('div');
+      sender.className = 'liuli-name-shadow__sender';
+      const badge = document.createElement('span');
+      badge.className = 'liuli-shadow-preview__badge';
+      badge.textContent = badgeText;
+      const name = document.createElement('span');
+      name.className = 'liuli-shadow-preview__text';
+      name.textContent = nameText;
+      if (selfSide) sender.append(name, badge);
+      else sender.append(badge, name);
+      const bubble = document.createElement('div');
+      bubble.className = 'liuli-roles-bubble ' + (selfSide ? 'liuli-roles-bubble--self' : 'liuli-roles-bubble--other');
+      bubble.textContent = bodyText;
+      msg.append(sender, bubble);
+      preview.appendChild(msg);
+    }
+    custom.appendChild(preview);
+
+    choice(custom, '阴影颜色', shadow.settingsKeys.colorMode, [['auto', '自动'], ['custom', '自定义']]);
+    const color = document.createElement('div');
+    color.className = 'liuli-name-shadow__color';
+    const hex = document.createElement('input');
+    hex.type = 'text';
+    hex.className = 'liuli-color-hex';
+    hex.maxLength = 7;
+    hex.pattern = '#[0-9a-fA-F]{6}';
+    hex.spellcheck = false;
+    hex.setAttribute('aria-label', '阴影颜色十六进制值');
+    const picker = document.createElement('input');
+    picker.type = 'color';
+    picker.className = 'liuli-name-shadow__picker';
+    picker.setAttribute('aria-label', '阴影颜色取色器');
+    const error = document.createElement('span');
+    error.className = 'liuli-color-error';
+    error.setAttribute('aria-live', 'polite');
+    const commit = () => {
+      const seed = llNormalizeColorSeed(hex.value);
+      const message = seed ? '' : '请输入 # 加六位十六进制颜色。';
+      hex.setCustomValidity(message);
+      hex.setAttribute('aria-invalid', String(!seed));
+      error.textContent = message;
+      if (seed) set(shadow.settingsKeys.color, seed);
+    };
+    hex.addEventListener('input', () => {
+      if (llNormalizeColorSeed(hex.value)) commit();
+    });
+    hex.addEventListener('change', commit);
+    hex.addEventListener('keydown', event => {
+      if (event.key === 'Enter') commit();
+    });
+    picker.addEventListener('input', () => set(shadow.settingsKeys.color, picker.value));
+    color.append(hex, picker, error);
+    custom.appendChild(color);
+
+    for (const [key, label, unit] of [
+      ['opacity', '不透明度', '%'], ['blur', '模糊度', ' px'],
+      ['angle', '角度', '°'], ['distance', '距离', ' px']
+    ]) {
+      const field = document.createElement('div');
+      field.className = 'liuli-field';
+      const row = document.createElement('div');
+      row.className = 'liuli-field__row';
+      const caption = document.createElement('span');
+      caption.className = 'liuli-field__label';
+      caption.textContent = label;
+      const output = document.createElement('span');
+      output.className = 'liuli-field__value';
+      const input = document.createElement('input');
+      const { min, max, step } = shadow.ranges[key];
+      input.type = 'range';
+      input.className = 'liuli-slider';
+      input.min = min;
+      input.max = max;
+      input.step = step;
+      input.dataset.liuliSetting = shadow.settingsKeys[key];
+      input.dataset.unit = unit;
+      input.setAttribute('aria-label', label);
+      input.addEventListener('input', () => set(shadow.settingsKeys[key], Number(input.value)));
+      row.append(caption, output);
+      field.append(row, input);
+      custom.appendChild(field);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'liuli-name-shadow__actions liuli-seg';
+    for (const [label, preset] of [
+      ['柔和', { mode: 'custom', opacity: 45, blur: 5, distance: 1 }],
+      ['清晰', { mode: 'custom', opacity: 75, blur: 2, distance: 1.5 }],
+      ['恢复默认', {}]
+    ]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'liuli-seg__item';
+      button.textContent = label;
+      button.addEventListener('click', () => {
+        Object.assign(settings, shadow.toSettings(preset));
+        applySettings(settings, true);
+      });
+      actions.appendChild(button);
+    }
+    custom.appendChild(actions);
+    llSyncSettingControls(section);
+    llSyncNameShadowControls(section);
+  }
+
   function buildMarkdownControls(host) {
     const row = llBuildSwitchRow(host, 'Markdown 渲染', llMdEnabled(), function (on) {
       try {
         localStorage.setItem(LL_MD_KEY, on ? '1' : '0');
       } catch (err) {}
       llMarkdownPass();
+      llSyncMarkdownControls();
     });
+    row.dataset.liuliMarkdown = '1';
   }
   /* 「布局 → 会话列表」：两个开关直接改面板持有的 settings 对象再整体保存。
    * 为什么不单独读一份：外观页签的滑杆保存时会整体写 settings，如果这几项

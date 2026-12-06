@@ -1,5 +1,5 @@
 /* ============================================================
- * 琉璃 · Markdown 行内渲染（移植自 BetterQQNT 的 .inline-md）
+ * 琉璃 · 消息 Markdown 与 MathML
  * 对应 renderer/index.js 里的 llMarkdownPass()
  * ============================================================ */
 .ll-inline-md :is(.text-normal, .text-element, .fwd-content) code {
@@ -21,6 +21,82 @@
 .ll-inline-md :is(.text-normal, .text-element, .fwd-content) del {
   opacity: 0.7;
 }
+
+.msg-content-container.ll-inline-md,
+.forward-msg.ll-inline-md {
+  max-inline-size: 100% !important;
+}
+.ll-inline-md .text-element {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.ll-inline-md .ll-md-has-block {
+  display: block;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ll-inline-md :is(.ll-md-heading, .ll-md-hr, .ll-md-pre, .ll-md-list, .ll-md-quote, .ll-math-block) {
+  margin-block: 0.35em;
+}
+.ll-inline-md .ll-md-has-block > :first-child { margin-block-start: 0; }
+.ll-inline-md .ll-md-has-block > :last-child { margin-block-end: 0; }
+.ll-inline-md .ll-md-heading {
+  font-size: 1em;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.ll-inline-md h1.ll-md-heading { font-size: 1.38em; }
+.ll-inline-md h2.ll-md-heading { font-size: 1.25em; }
+.ll-inline-md h3.ll-md-heading { font-size: 1.12em; }
+.ll-inline-md .ll-md-hr {
+  border: 0;
+  border-block-start: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}
+.ll-inline-md .ll-md-list {
+  padding-inline-start: 1.5em;
+  list-style-position: outside;
+}
+.ll-inline-md ul.ll-md-list { list-style-type: disc; }
+.ll-inline-md ol.ll-md-list { list-style-type: decimal; }
+.ll-inline-md .ll-md-list .ll-md-list { margin-block: 0; }
+.ll-inline-md .ll-md-quote {
+  margin-inline: 0;
+  padding-inline-start: 0.6em;
+  border-inline-start: 2px solid color-mix(in srgb, currentColor 35%, transparent);
+}
+.ll-inline-md :is(.ll-md-pre, .ll-math) {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  white-space: pre;
+}
+.ll-inline-md .ll-md-pre {
+  padding: 0.45em 0.65em;
+  border-radius: var(--ll-radius-sm, 6px);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.ll-inline-md :is(.text-normal, .text-element, .fwd-content) .ll-md-pre > code {
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+.ll-inline-md .ll-math-inline {
+  display: inline-block;
+  vertical-align: middle;
+}
+.ll-inline-md .ll-math-block {
+  display: block;
+  padding-block: 0.15em;
+}
+.ll-math-text-bold { font-weight: bold; }
+.ll-math-text-italic { font-style: italic; }
+.ll-math-cases mtd { text-align: start; }
+.ll-math-aligned mtd:nth-child(odd) { text-align: end; }
+.ll-math-aligned mtd:nth-child(even) { text-align: start; }
 
 /* 剧透：模糊，悬停或按住时显示 */
 .ll-inline-md :is(.text-normal, .text-element, .fwd-content) .ll-spoiler {

@@ -1698,6 +1698,11 @@ body[data-liuli-chat-style='classic'] .message-container > .user-name {
 body[data-liuli-chat-style='classic'] .message-container > .user-name > .text-ellipsis {
   color: inherit !important;
 }
+/* 覆盖气泡内外的昵称；默认模式仍使用各布局原有的层叠。 */
+body[data-liuli-name-shadow] .chat-msg-area .message-container .user-name,
+body[data-liuli-name-shadow] .chat-msg-area .message-container .user-name > .text-ellipsis {
+  text-shadow: var(--ll-name-shadow, none) !important;
+}
 /* Native metadata variants share opaque surfaces in every layout, whether the
  * sender row sits inside or outside its message bubble. */
 body .chat-msg-area .message-container .user-name .q-tag:not(#ll),
