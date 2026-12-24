@@ -1160,13 +1160,13 @@ body:not([data-liuli-scope="main"]) #liuli-nav-handle {
  * position:fixed，改成 relative 后脱离视口约束，窗口按内容高度一路长到 16216px。
  * 改为反过来：#app 自建层叠上下文，壁纸和材质两层压到 z-index:-1，
  * 普通流内容天然画在负 z-index 层之上，不用碰任何 QQ 元素。 */
-body:not([data-liuli-scope="main"]) #app {
+body[data-liuli-scope]:not([data-liuli-scope="main"]) #app {
   isolation: isolate;
 }
-body:not([data-liuli-scope="main"]) #app::before {
+body[data-liuli-scope]:not([data-liuli-scope="main"]) #app::before {
   z-index: -2 !important;
 }
-body:not([data-liuli-scope="main"]) #app::after {
+body[data-liuli-scope]:not([data-liuli-scope="main"]) #app::after {
   content: "";
   position: absolute;
   inset: 0;
