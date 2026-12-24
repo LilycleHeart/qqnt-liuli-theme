@@ -1593,7 +1593,8 @@
       if (overlay.parentElement !== area) area.appendChild(overlay);
       overlay.style.display = 'flex';
       overlay.style.left = Math.round(br.left + 6) + 'px';
-      overlay.style.top = Math.round(br.bottom - 6 - 28) + 'px';
+      // 28px 按钮下留 (44 - 28) / 2 = 8px，与发送键对齐在底行中心。
+      overlay.style.top = Math.round(br.bottom - 8 - 28) + 'px';
       if (moreBtn && moreBtn.dataset.open !== (expanded ? '1' : '0')) {
         moreBtn.dataset.open = expanded ? '1' : '0';
         moreBtn.title = expanded ? '收起' : '更多';
