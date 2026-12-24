@@ -30,11 +30,15 @@ const lottie = '<div class="image lottie-face-element"><canvas width="96" height
 const video = '<div class="image video-element"><video width="185" height="85"></video></div>';
 const nickname = '这是一个用于布局验证的很长的群聊昵称 Long display name';
 const name = (badge = '', time = '') => `<div class="user-name"><div class="group-member-label q-tag q-tag--blue">${badge}</div><span class="text-ellipsis" style="white-space:pre">${nickname}</span>${time ? `<span class="send-time">${time}</span>` : ''}</div>`;
+// Use the captured QQ nine-slice rules with a synthetic image and native-style tokens.
+const skinImage = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36"><path fill="#852892" d="M0 0h36v36H0z"/><path fill="#ffbb00" d="M0 0h12v12H0zM24 0h12v12H24z"/></svg>');
+const skinLayer = `<div class="personalization-bubble" style="--static-bg:url('${skinImage}');--borderImageSlice:12 fill;--borderImageWidth:12px"></div>`;
 function row(id, payload, { side = 'others', classes = '', skin = false, sender = '', group = id, direct = false } = {}) {
   const direction = side === 'self' ? 'message-container--self message-container--align-right' : '';
+  const skinClasses = skin ? `container--personalization${side === 'others' ? ' container--personalization-others' : ''}` : '';
   return `<div class="ml-item" id="${id}"><div class="message"><div class="message-native">
     <div class="message-container message-container--mix-or-markdown ${direction}"><span class="avatar-span" aria-label="${group}"><div class="message-container__avatar avatar-native"></div></span>${sender}
-      <div class="message-content__wrapper"><div class="msg-content-container mix-message__container container--${side} ${classes} ${skin ? 'container--personalization' : ''}">${skin ? '<div class="personalization-bubble"></div>' : ''}
+      <div class="message-content__wrapper"><div class="msg-content-container mix-message__container container--${side} ${classes} ${skinClasses}" ${skin ? 'style="--on_bubble_host_text:#2468ac;--on_bubble_guest_text:#519315;--bubble_guest_text:#519315"' : ''}>${skin ? skinLayer : ''}
         ${direct ? payload : `<div class="message-content mix-message__inner">${payload}</div>`}</div></div><div class="content-status"></div>
     </div></div></div></div>`;
 }
@@ -49,6 +53,9 @@ const markup = [
   row('mixed-sticker', sticker + text('表情旁的正文'), { skin: true }),
   row('skin-text', text('神秘'), { skin: true, sender: name('管理员'), group: 'skin' }),
   row('skin-next', text('下一条'), { skin: true, sender: name('管理员'), group: 'skin' }),
+  row('skin-two-lines', text('Fixture<br>Second'), { skin: true, group: 'skin' }),
+  row('skin-self', text('Fixture'), { skin: true, side: 'self', sender: name('管理员') }),
+  row('skin-self-two-lines', text('Fixture<br>Second'), { skin: true, side: 'self' }),
   row('one', text('1'), { sender: name('群主', '18:57') }),
   row('two', text('泥马'), { sender: name('管理员', '18:57') }),
   row('self-text', text('我发的消息'), { side: 'self' }),
@@ -78,10 +85,17 @@ const runtime = `(() => {
     const media = bubble.querySelector('.pic-element, .video-element, .market-face-element, .lottie-face-element') || content;
     const name = row.querySelector('.user-name'), nick = name?.querySelector('.text-ellipsis'), badge = name?.querySelector('.q-tag'), time = name?.querySelector('.send-time');
     const skin = bubble.querySelector('.personalization-bubble');
+    const text = bubble.querySelector('.text-normal');
+    const range = document.createRange();
+    if (text) range.selectNodeContents(text);
+    const lines = text ? [...range.getClientRects()].filter(line => line.width > 0).map(line => line.toJSON()) : [];
     const rect = node => node?.getBoundingClientRect().toJSON();
     const box = getComputedStyle(bubble), person = name && getComputedStyle(name), frame = media && getComputedStyle(media);
+    const slices = skin && getComputedStyle(skin, '::before');
     return { bubble: rect(bubble), content: rect(content), media: rect(media), overflow: frame?.overflow, radius: frame?.borderRadius,
       padding: box.padding, shadow: box.boxShadow, background: box.backgroundColor, skinDisplay: skin && getComputedStyle(skin).display,
+      skin: rect(skin), skinSource: slices?.borderImageSource, corner: parseFloat(slices?.borderImageWidth),
+      textColor: text && getComputedStyle(text).color, lines, skinName: name?.hasAttribute('data-liuli-skin-name'),
       isPicture: bubble.hasAttribute('data-liuli-image-only'), nonBubble: bubble.hasAttribute('data-liuli-non-bubble'),
       group: mc.dataset.liuliG, avatarGroup: mc.dataset.liuliAvatarG,
       named: bubble.hasAttribute('data-liuli-named'), outside: name?.parentElement === mc, gridArea: person?.gridArea, nameDisplay: person?.display,
@@ -91,15 +105,17 @@ const runtime = `(() => {
   };
 })();`;
 const close = (left, right, label) => assert(Math.abs(left - right) < .2, `${label}: ${left} vs ${right}`);
-(async () => {
-  const browser = await chromium.launch({ headless: true, ...(process.argv[3] ? { executablePath: process.argv[3] } : {}) });
+async function exercise(browser, avatarPosition) {
+  const page = await browser.newPage({ viewport: { width: 760, height: 1000 } });
   try {
-    const page = await browser.newPage({ viewport: { width: 760, height: 1000 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.setContent(`<!doctype html><style>${native}</style><style id="theme"></style><style>${setup}</style><body data-liuli-scope="main" data-liuli-avatar-position="bottom">
+    await page.setContent(`<!doctype html><style>${native}</style><style id="theme"></style><style>${setup}</style><body data-liuli-scope="main" data-liuli-avatar-position="${avatarPosition}">
       <div class="chat-msg-area"><div class="ml-list">${markup}</div></div></body>`);
     await page.addScriptTag({ content: runtime });
+    const skinText = ['skin-text', 'skin-next', 'skin-two-lines', 'skin-self', 'skin-self-two-lines'];
+    const skinned = ['mixed', 'mixed-sticker', ...skinText];
+    const nativeSkin = await page.evaluate(ids => Object.fromEntries(ids.map(id => [id, window.measure(id)])), skinned);
     for (const [mode, position] of [['tg', 'inside'], ['tim', 'inside'], ['tim', 'outside'], ['classic', 'outside'], ['tg', 'inside']]) {
       await page.evaluate(([mode, position]) => window.relayout(mode, position), [mode, position]);
       const values = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.ml-item')].map(row => [row.id, window.measure(row.id)])));
@@ -111,14 +127,35 @@ const close = (left, right, label) => assert(Math.abs(left - right) < .2, `${lab
         if (sample.skinDisplay !== null) assert.equal(sample.skinDisplay, 'none', `${mode}/${id} empty skin`);
       }
       assert(values['fallback-sticker'].nonBubble && values['fallback-lottie'].nonBubble);
-      for (const id of ['mixed', 'mixed-sticker', 'skin-text']) {
-        assert.equal(values[id].padding, mode === 'classic' ? '8px 10px' : '8px 20px', `${mode}/${id} skin padding`);
+      for (const id of skinned) {
+        const sample = values[id], reference = nativeSkin[id];
+        assert.equal(sample.padding, reference.padding, `${mode}/${id} native skin padding`);
         assert.equal(values[id].shadow, 'none', `${mode}/${id} skin shadow`);
         assert.equal(values[id].background, 'rgba(0, 0, 0, 0)', `${mode}/${id} skin backing`);
         assert.notEqual(values[id].skinDisplay, 'none', `${mode}/${id} native skin`);
         assert.equal(values[id].isPicture, false);
         assert.equal(values[id].nonBubble, false);
       }
+      for (const id of skinText) {
+        const sample = values[id], reference = nativeSkin[id];
+        close(sample.bubble.width - sample.content.width, reference.bubble.width - reference.content.width, `${mode}/${id} horizontal frame`);
+        close(sample.content.left - sample.bubble.left, reference.content.left - reference.bubble.left, `${mode}/${id} text start`);
+        close(sample.content.top - sample.bubble.top, reference.content.top - reference.bubble.top, `${mode}/${id} body inset above first line`);
+        close(sample.bubble.height - sample.content.height, reference.bubble.height - reference.content.height, `${mode}/${id} vertical frame`);
+        const lineCount = id.endsWith('two-lines') ? 2 : 1;
+        assert.equal(sample.lines.length, lineCount, `${mode}/${id} number of painted text boxes`);
+        assert(sample.lines[0].top - sample.content.top < sample.lines[0].height / 2, `${mode}/${id} blank line before text`);
+        if (lineCount === 2) assert(sample.lines[1].top - sample.lines[0].top < sample.lines[0].height * 1.5);
+        assert.equal(sample.skinSource, reference.skinSource);
+        assert.equal(sample.corner, reference.corner);
+        close(sample.bubble.left - sample.skin.left, reference.bubble.left - reference.skin.left, `${mode}/${id} nine-slice left outset`);
+        close(sample.skin.right - sample.bubble.right, reference.skin.right - reference.bubble.right, `${mode}/${id} nine-slice right outset`);
+        assert(sample.lines.every(line => line.left >= sample.skin.left + sample.corner - .2 &&
+          line.right <= sample.skin.right - sample.corner + .2), `${mode}/${id} text overlaps the corner bands`);
+        const tint = id.startsWith('skin-self') ? 'rgb(36, 104, 172)' : 'rgb(81, 147, 21)';
+        if (mode !== 'classic') assert.equal(sample.textColor, tint, `${mode}/${id} skin foreground`);
+      }
+      assert.equal(values['self-text'].padding, mode === 'tg' ? '8px 13px' : '8px 10px');
       assert.equal(values.mixed.radius, '0px', 'Mixed-message frame inherited the pure-photo clip');
       for (const id of ['skin-sticker', 'skin-lottie', 'fallback-sticker', 'fallback-lottie'])
         assert.equal(values[id].radius, '0px', `${mode}/${id} sticker received picture clipping`);
@@ -136,7 +173,7 @@ const close = (left, right, label) => assert(Math.abs(left - right) < .2, `${lab
       assert.equal(oldImage.radius, values.historical.radius);
       for (const id of ['skin-text', 'skin-next']) {
         const sample = values[id];
-        assert(sample.outside && !sample.named && sample.names === 1);
+        assert(sample.outside && !sample.named && sample.skinName && sample.names === 1);
         assert.equal(sample.gridArea, 'nickname');
       }
       assert.notEqual(values['skin-text'].nameDisplay, 'none');
@@ -167,7 +204,7 @@ const close = (left, right, label) => assert(Math.abs(left - right) < .2, `${lab
         else assert(result.nick.width > 200, 'Full name mode failed to expand the header');
       }
     }
-    const recycled = await page.evaluate(() => {
+    const recycled = await page.evaluate(skinLayer => {
       const row = document.getElementById('one'), name = row.querySelector('.user-name');
       const bubble = row.querySelector('.msg-content-container'), wrapper = bubble.parentElement;
       const results = [];
@@ -175,7 +212,11 @@ const close = (left, right, label) => assert(Math.abs(left - right) < .2, `${lab
         row.id = id;
         bubble.classList.toggle('container--personalization', skin);
         window.relayout(mode, 'inside', row);
-        results.push({ ...window.measure(id), sameNode: name === row.querySelector('.user-name'), nextIsWrapper: name.nextElementSibling === wrapper });
+        const before = window.measure(id);
+        if (skin) bubble.insertAdjacentHTML('afterbegin', skinLayer);
+        else bubble.querySelector('.personalization-bubble')?.remove();
+        window.relayout(mode, 'inside', row);
+        results.push({ ...window.measure(id), beforePadding: before.padding, sameNode: name === row.querySelector('.user-name'), nextIsWrapper: name.nextElementSibling === wrapper });
       }
       bubble.classList.remove('container--personalization');
       window.relayout('tg', 'inside', row);
@@ -183,11 +224,18 @@ const close = (left, right, label) => assert(Math.abs(left - right) < .2, `${lab
       window.relayout('tg', 'inside', row);
       const empty = window.measure(row.id);
       return { results, empty: [empty.names, empty.named] };
-    });
-    assert.deepEqual(recycled.results.map(sample => [sample.sameNode, sample.names, sample.outside, sample.named, sample.nextIsWrapper]),
-      [[true, 1, true, false, true], [true, 1, false, true, false], [true, 1, true, false, true]]);
+    }, skinLayer);
+    assert.deepEqual(recycled.results.map(sample => [sample.sameNode, sample.names, sample.outside, sample.named, sample.nextIsWrapper, sample.skinName]),
+      [[true, 1, true, false, true, true], [true, 1, false, true, false, false], [true, 1, true, false, true, true]]);
+    for (const sample of recycled.results) assert.equal(sample.padding, sample.beforePadding, 'Late skin paint shifted its text');
     assert.deepEqual(recycled.empty, [0, false]);
     assert.deepEqual(errors, []);
-    console.log('PASS media edges and frame clipping in TG/TIM/Classic, personalization and recycled nicknames, TG short headers with both settings');
+    console.log(`PASS avatar=${avatarPosition}: media edges and frame clipping in TG/TIM/Classic, personalization and recycled nicknames, TG short headers with both settings`);
+  } finally { await page.close(); }
+}
+(async () => {
+  const browser = await chromium.launch({ headless: true, ...(process.argv[3] ? { executablePath: process.argv[3] } : {}) });
+  try {
+    for (const avatarPosition of ['bottom', 'top']) await exercise(browser, avatarPosition);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
