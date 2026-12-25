@@ -12,7 +12,7 @@
 
 </div>
 
-> LiteLoaderQQNT 版在 [liteloader 分支](https://github.com/LilycleHeart/qqnt-liuli-theme/tree/liteloader)，安装器见 [Releases](https://github.com/LilycleHeart/qqnt-liuli-theme/releases/latest)。
+> LiteLoaderQQNT 版在 [liteloader 分支](https://github.com/LilycleHeart/qqnt-liuli-theme/tree/liteloader)，安装器见 [LiteLoader 安装器发布页](https://github.com/LilycleHeart/qqnt-liuli-installer/releases/latest)。
 
 ---
 
@@ -65,7 +65,7 @@
 
 ### 方式一：琉璃套件版安装器
 
-在本仓库 [v1.3.5+snowlora.2](https://github.com/LilycleHeart/qqnt-liuli-theme/releases/tag/v1.3.5%2Bsnowlora.2) 下载 `SnowLora-Liuli-Installer-2.0.0.exe`，一次装好加载器 SnowLora 和琉璃主题。
+在[套件发布页](https://github.com/LilycleHeart/qqnt-liuli-theme/releases/tag/v1.3.5%2Bsnowlora.16) 下载 `SnowLora-Liuli-Installer-2.0.0.exe`，一次装好加载器 SnowLora 和琉璃主题。
 
 ### 方式二：从本地安装
 
@@ -73,7 +73,7 @@
 
 ### 方式三：在线安装
 
-插件索引 [SnowLuma/snowlora-plugins](https://github.com/SnowLuma/snowlora-plugins) 当前未公开。索引公开后，本插件会出现在 SnowLora 设置页的「可安装插件」里，可直接安装或更新。
+在 QQ 设置 → SnowLora 中点击「刷新插件市场」，找到「琉璃主题」后安装或更新。套件使用[公开插件索引](https://github.com/LilycleHeart/snowlora-plugins/blob/main/plugins.json)。若当前设置页无法获取清单，可按方式二从本地安装。
 
 ### 手动放置（开发者）
 
@@ -125,9 +125,9 @@ node <snowlora-plugins>/tools/pack-plugin.mjs . --repo LilycleHeart/qqnt-liuli-t
 gh release create "v<版本>" --repo LilycleHeart/qqnt-liuli-theme --latest=false "dist/qqnt-liuli-theme-<版本>.zip"
 ```
 
-`--latest=false` 是必须的：本仓库的 `releases/latest` 留给 **LiteLoader 版的一键安装器**——liteloader 分支 README 里的安装器链接、QQ 增强 README 里的安装说明都依赖它。
+使用 `--latest=false` 可以保留当前默认发布页。发布纯插件包时，保留带套件安装器的下载入口。
 
-发完之后把 `dist/*.index-entry.json` 的内容提 PR 到 [SnowLuma/snowlora-plugins](https://github.com/SnowLuma/snowlora-plugins) 的 `plugins.json`，规范见该仓库的 `docs/`。
+发布后，将 `dist/*.index-entry.json` 中的条目更新到[套件的插件索引](https://github.com/LilycleHeart/snowlora-plugins/blob/main/plugins.json)，并按[上架说明](https://github.com/LilycleHeart/snowlora-plugins/blob/main/docs/submit.md)校验下载包。另行维护的 [SnowLuma 插件索引](https://github.com/SnowLuma/snowlora-plugins) 需要单独同步。
 
 ## 致谢
 
