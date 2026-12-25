@@ -92,6 +92,7 @@
       if ((body.dataset.liuliAv === '1') !== isAv) {
         if (isAv) body.dataset.liuliAv = '1';
         else delete body.dataset.liuliAv;
+        if (typeof llWpLast !== 'undefined' && llWpLast !== null) renderWallpaper(llWpLast);
       }
       const isMini = isMiniFishingWindow();
       const hadMini = body.dataset.liuliMiniFishing === '1';
@@ -4780,7 +4781,9 @@
     const py = Math.min(1, Math.max(0, n.y / (1 - n.h)));
     return {
       size: 'calc(100% / ' + n.w + ') calc(100% / ' + n.h + ')',
-      position: (px * 100).toFixed(2) + '% ' + (py * 100).toFixed(2) + '%'
+      position: (px * 100).toFixed(2) + '% ' + (py * 100).toFixed(2) + '%',
+      widthFraction: n.w,
+      heightFraction: n.h
     };
   }
   function ensureWallpaperStyle() {
@@ -4792,9 +4795,260 @@
     }
     return el;
   }
+  // Notifications may receive only a copy of the stylesheet, without our JS.
+  // Prepare a bounded set of smaller, self-contained bitmaps once per source.
+  // Keeping the full image as the base rule also covers a failed decode, large
+  // windows, unusual crops and the interval before the previews are ready.
+  const NOTICE_WP_SLICE_MS = 6;
+  const NOTICE_WP_STRIP_ROWS = 256;
+  // A preview is still resampled by CSS. Keep neighbouring tiers close enough
+  // that a typical notification uses ~1.55–2 source pixels per device pixel.
+  // This avoids both near-1:1 aliasing and the software rasterizer's extra
+  // mip level when a much larger bitmap is chosen.
+  const NOTICE_WP_TIERS = [648, 832, 1056, 1280];
+  const NOTICE_WP_HEADROOM = 1.55;
+  const NOTICE_WP_MAX_PIXELS = 1280 * 960;
+  const NOTICE_WP_FILTER_WIDTH = 1.35;
+  const NOTICE_WP_WEBP_QUALITY = 0.95;
+  let noticeWallpapers = null;
+  let wallpaperPageHidden = false;
+  function cancelNoticeWallpapers() {
+    const entry = noticeWallpapers;
+    if (!entry) return;
+    noticeWallpapers = null;
+    entry.cancelled = true;
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = 0;
+    }
+    if (entry.resolveYield) {
+      const finish = entry.resolveYield;
+      entry.resolveYield = null;
+      finish(false);
+    }
+    if (entry.resolveEncode) {
+      const finish = entry.resolveEncode;
+      entry.resolveEncode = null;
+      finish('');
+    }
+    if (entry.reader) {
+      try { entry.reader.abort(); } catch (e) {}
+      entry.reader = null;
+    }
+    for (const canvas of entry.canvases) {
+      canvas.width = canvas.height = 0;
+    }
+    entry.canvases.clear();
+  }
+  function yieldNoticeWork(entry) {
+    if (entry.cancelled || noticeWallpapers !== entry) return Promise.resolve(false);
+    return new Promise(resolve => {
+      entry.resolveYield = resolve;
+      entry.timer = setTimeout(() => {
+        entry.timer = 0;
+        entry.resolveYield = null;
+        resolve(!entry.cancelled && noticeWallpapers === entry);
+      }, 0);
+    });
+  }
+  async function readNoticeSourcePixels(image, entry) {
+    const width = image.naturalWidth, height = image.naturalHeight;
+    const original = document.createElement('canvas');
+    original.width = width;
+    original.height = height;
+    entry.canvases.add(original);
+    try {
+      const ctx = original.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.drawImage(image, 0, 0);
+      if (!(await yieldNoticeWork(entry))) return null;
+      const data = new Uint8ClampedArray(width * height * 4);
+      let sliceStart = performance.now();
+      for (let y = 0; y < height; y += NOTICE_WP_STRIP_ROWS) {
+        if (y > 0 && performance.now() - sliceStart >= NOTICE_WP_SLICE_MS) {
+          if (!(await yieldNoticeWork(entry))) return null;
+          sliceStart = performance.now();
+        }
+        const rows = Math.min(NOTICE_WP_STRIP_ROWS, height - y);
+        const strip = ctx.getImageData(0, y, width, rows);
+        data.set(strip.data, y * width * 4);
+      }
+      return { width, height, data };
+    } finally {
+      entry.canvases.delete(original);
+      original.width = original.height = 0;
+    }
+  }
+  async function downsampleNoticeBitmap(source, width, height, entry) {
+    const sx = source.width / width, sy = source.height / height;
+    const input = source.data;
+    const output = new Uint8ClampedArray(width * height * 4);
+    // Overlap adjacent footprints slightly to low-pass thin lines before the
+    // browser's final bilinear pass. Keep their centres fixed and renormalise
+    // clipped edges, including partially transparent pixels.
+    const margin = (NOTICE_WP_FILTER_WIDTH - 1) / 2;
+    let sliceStart = performance.now();
+    for (let y = 0; y < height; y++) {
+      if (entry && y > 0 && (y & 3) === 0 && performance.now() - sliceStart >= NOTICE_WP_SLICE_MS) {
+        if (!(await yieldNoticeWork(entry))) return null;
+        sliceStart = performance.now();
+      }
+      const y0 = Math.max(0, (y - margin) * sy);
+      const y1 = Math.min(source.height, (y + 1 + margin) * sy);
+      const j0 = Math.floor(y0), j1 = Math.min(source.height, Math.ceil(y1));
+      for (let x = 0; x < width; x++) {
+        const x0 = Math.max(0, (x - margin) * sx);
+        const x1 = Math.min(source.width, (x + 1 + margin) * sx);
+        const i0 = Math.floor(x0), i1 = Math.min(source.width, Math.ceil(x1));
+        let r = 0, g = 0, b = 0, a = 0;
+        for (let j = j0; j < j1; j++) {
+          const wy = Math.min(y1, j + 1) - Math.max(y0, j);
+          const row = j * source.width;
+          for (let i = i0; i < i1; i++) {
+            const k = (row + i) * 4;
+            const weight = (Math.min(x1, i + 1) - Math.max(x0, i)) * wy * input[k + 3] / 255;
+            r += input[k] * weight;
+            g += input[k + 1] * weight;
+            b += input[k + 2] * weight;
+            a += weight;
+          }
+        }
+        const k = (y * width + x) * 4;
+        if (a) {
+          output[k] = r / a;
+          output[k + 1] = g / a;
+          output[k + 2] = b / a;
+          output[k + 3] = a * 255 / ((x1 - x0) * (y1 - y0));
+        }
+      }
+    }
+    if (entry && (entry.cancelled || noticeWallpapers !== entry)) return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      canvas.width = canvas.height = 0;
+      return null;
+    }
+    ctx.putImageData(new ImageData(output, width, height), 0, 0);
+    return canvas;
+  }
+  function encodeNoticeCanvas(canvas, entry, mime, quality) {
+    return new Promise(resolve => {
+      if (entry.cancelled || noticeWallpapers !== entry) {
+        resolve('');
+        return;
+      }
+      let settled = false;
+      const done = value => {
+        if (settled) return;
+        settled = true;
+        if (entry.resolveEncode === done) entry.resolveEncode = null;
+        resolve(value);
+      };
+      entry.resolveEncode = done;
+      if (typeof canvas.toBlob !== 'function') {
+        try {
+          done(canvas.toDataURL(mime, quality));
+        } catch (e) {
+          done('');
+        }
+        return;
+      }
+      const readBlob = blob => {
+        if (!blob || entry.cancelled || noticeWallpapers !== entry) {
+          done('');
+          return;
+        }
+        const reader = new FileReader();
+        entry.reader = reader;
+        const finish = result => {
+          if (entry.reader === reader) entry.reader = null;
+          done(result);
+        };
+        reader.onload = () => finish(entry.cancelled || noticeWallpapers !== entry ? '' : String(reader.result || ''));
+        reader.onerror = reader.onabort = () => finish('');
+        try {
+          reader.readAsDataURL(blob);
+        } catch (e) {
+          finish('');
+        }
+      };
+      try {
+        canvas.toBlob(readBlob, mime, quality);
+      } catch (e) {
+        // A failed WebP encode can still fall back to PNG. If both fail,
+        // the original image remains in the base rule.
+        done('');
+      }
+    });
+  }
+  function prepareNoticeWallpapers(src) {
+    if (noticeWallpapers?.src === src && !noticeWallpapers.cancelled) return noticeWallpapers.images;
+    cancelNoticeWallpapers();
+    // QQ may copy styles from any surface. Only the main window needs to
+    // generate previews; other windows still provide the original fallback.
+    if (document.body.dataset.liuliScope !== 'main') return [];
+    const entry = { src, images: [], cancelled: false, timer: 0, resolveYield: null, resolveEncode: null, reader: null, canvases: new Set() };
+    noticeWallpapers = entry;
+    (async () => {
+      const image = await llDecodeImage(src);
+      if (entry.cancelled || noticeWallpapers !== entry || image.naturalWidth < 1024 || image.naturalWidth * image.naturalHeight > 16000000) return;
+      if (!(await yieldNoticeWork(entry))) return;
+      const pixels = await readNoticeSourcePixels(image, entry);
+      if (!pixels || entry.cancelled || noticeWallpapers !== entry) return;
+      for (const targetWidth of NOTICE_WP_TIERS) {
+        const width = Math.min(targetWidth, Math.floor(Math.sqrt(NOTICE_WP_MAX_PIXELS * pixels.width / pixels.height)));
+        const height = Math.max(1, Math.round(width * pixels.height / pixels.width));
+        if (width < 1 || pixels.width < Math.round(width * 1.5) || entry.images.some(item => item.width === width)) continue;
+        const canvas = await downsampleNoticeBitmap(pixels, width, height, entry);
+        if (!canvas) return;
+        entry.canvases.add(canvas);
+        let url = '';
+        try {
+          if (!(await yieldNoticeWork(entry))) return;
+          url = await encodeNoticeCanvas(canvas, entry, 'image/webp', NOTICE_WP_WEBP_QUALITY);
+          if (!url.startsWith('data:image/webp;') && !url.startsWith('data:image/png;') &&
+              !entry.cancelled && noticeWallpapers === entry) {
+            url = await encodeNoticeCanvas(canvas, entry, 'image/png');
+          }
+        } finally {
+          entry.canvases.delete(canvas);
+          canvas.width = canvas.height = 0;
+        }
+        if (entry.cancelled || noticeWallpapers !== entry) return;
+        if ((url.startsWith('data:image/webp;') || url.startsWith('data:image/png;')) && url.length <= 2 * 1024 * 1024)
+          entry.images.push({ width, height, url });
+      }
+      if (entry.images.length && !entry.cancelled && noticeWallpapers === entry && llWpLast?.src === src) {
+        if (!(await yieldNoticeWork(entry))) return;
+        renderWallpaper(llWpLast);
+      }
+    })().catch(() => { /* Keep the original CSS image on decode/encode failure. */ });
+    return entry.images;
+  }
+  function noticeWallpaperRules(images, notice, gradient, geometry) {
+    // The media query is evaluated in the receiving window, not the window
+    // generating CSS. Require oversampling headroom so a box-filtered preview
+    // avoids near-1:1 double-blur resampling across display scale changes.
+    const rules = [];
+    for (const { width, height, url } of [...images].reverse()) {
+      const maxW = width * (geometry.widthFraction || 1) / NOTICE_WP_HEADROOM;
+      const maxH = height * (geometry.heightFraction || 1) / NOTICE_WP_HEADROOM;
+      const queries = [1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4].map(dpr =>
+        `(max-resolution: ${dpr}dppx) and (max-width: ${Math.floor(maxW / dpr)}px) and (max-height: ${Math.floor(maxH / dpr)}px)`);
+      rules.push('@media ' + queries.join(', ') + ' {' + notice + '::before {' +
+        'background-image: ' + gradient + ', url("' + url + '") !important; }}');
+    }
+    return rules.join('\n');
+  }
   function renderWallpaper(state, reason) {
-    const el = ensureWallpaperStyle();
     llWpLast = state;
+    // Route, storage and async callbacks can still arrive after pagehide.
+    // Retain their latest state for pageshow without starting work or painting.
+    if (wallpaperPageHidden) return;
+    const el = ensureWallpaperStyle();
     if (window.LiuliVideoWallpaper) {
       window.LiuliVideoWallpaper.apply(state).catch(error => {
         console.warn('[theme] video wallpaper:', error && error.message);
@@ -4807,10 +5061,12 @@
       document.body.dataset.liuliAv === '1' ||
       isMiniFishingWindow()
     ) {
+      cancelNoticeWallpapers();
       el.textContent = '';
       return;
     }
     if (!state || !state.src) {
+      cancelNoticeWallpapers();
       el.textContent = '';
       if (reason) {
         auditWallpaper('apply', {
@@ -4832,13 +5088,17 @@
       window.innerWidth / window.innerHeight,
       state.fit || 'cover'
     );
-    el.textContent =
-      '#app::before {' +
+    // QQ also copies wallpaper CSS to unmarked notification documents. Only
+    // match their message container, never arbitrary about:blank shells.
+    const notice = ':where(body:not([data-liuli-scope], [data-liuli-av], [data-liuli-mini-fishing], [window-name^="MiniFishing"], [data-hash^="#/av"], [data-hash^="#/mini-fishing"], [data-hash^="#/toast-msg"], [data-hash^="#/tray-notification"])) #app:has(#msg)';
+    const gradient = 'linear-gradient(rgba(var(--ll-veil-rgb, var(--ll-scrim-rgb)), var(--ll-wallpaper-dim, 0.18)),' +
+      ' rgba(var(--ll-veil-rgb, var(--ll-scrim-rgb)), var(--ll-wallpaper-dim, 0.18)))';
+    // Keep the themed selector's specificity so non-main layers stay at -2.
+    const css =
+      ':where(body[data-liuli-scope]) #app::before, ' + notice + '::before {' +
       '  content: "" !important; position: absolute !important; inset: 0 !important;' +
       '  z-index: 0 !important; pointer-events: none !important;' +
-      '  background-image: linear-gradient(rgba(var(--ll-veil-rgb, var(--ll-scrim-rgb)), var(--ll-wallpaper-dim, 0.18)),' +
-      '    rgba(var(--ll-veil-rgb, var(--ll-scrim-rgb)), var(--ll-wallpaper-dim, 0.18))),\n' +
-      '    url("' +
+      '  background-image: ' + gradient + ',\n    url("' +
       state.src +
       '") !important;' +
       '  background-position: ' +
@@ -4848,7 +5108,11 @@
       g.size +
       ' !important;' +
       '  background-repeat: no-repeat !important;' +
-      '}';
+      '}' +
+      notice + ' { position: relative; isolation: isolate; }' +
+      notice + '::before { z-index: -2 !important; }' +
+      noticeWallpaperRules(prepareNoticeWallpapers(state.src), notice, gradient, g);
+    if (el.textContent !== css) el.textContent = css;
     if (reason) {
       auditWallpaper('apply', {
         scope: llScopeName(),
@@ -4864,8 +5128,24 @@
   let llWpLast = null;
   let llWpResizeRaf = 0;
   try {
+    window.addEventListener('liuli-scope', function () {
+      // The wallpaper can be loaded before the boot window becomes main.
+      if (document.body.dataset.liuliScope === 'main' && !noticeWallpapers && llWpLast?.src)
+        renderWallpaper(llWpLast);
+    });
+    window.addEventListener('pagehide', function () {
+      wallpaperPageHidden = true;
+      if (llWpResizeRaf) cancelAnimationFrame(llWpResizeRaf);
+      llWpResizeRaf = 0;
+      cancelNoticeWallpapers();
+    });
+    window.addEventListener('pageshow', function () {
+      if (!wallpaperPageHidden) return;
+      wallpaperPageHidden = false;
+      renderWallpaper(llWpLast);
+    });
     window.addEventListener('resize', function () {
-      if (llWpResizeRaf || !llWpLast || !llWpLast.src) return;
+      if (wallpaperPageHidden || llWpResizeRaf || !llWpLast?.src) return;
       llWpResizeRaf = requestAnimationFrame(function () {
         llWpResizeRaf = 0;
         renderWallpaper(llWpLast);
