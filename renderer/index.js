@@ -4800,8 +4800,14 @@
   // windows, unusual crops and the interval before the previews are ready.
   const NOTICE_WP_SLICE_MS = 6;
   const NOTICE_WP_STRIP_ROWS = 256;
-  const NOTICE_WP_TIERS = [512, 768, 1024];
-  const NOTICE_WP_HEADROOM = 1.2;
+  // A preview is still resampled by CSS. Keep neighbouring tiers close enough
+  // that a typical notification uses ~1.55–2 source pixels per device pixel.
+  // This avoids both near-1:1 aliasing and the software rasterizer's extra
+  // mip level when a much larger bitmap is chosen.
+  const NOTICE_WP_TIERS = [648, 832, 1056, 1280];
+  const NOTICE_WP_HEADROOM = 1.55;
+  const NOTICE_WP_MAX_PIXELS = 1280 * 960;
+  const NOTICE_WP_FILTER_WIDTH = 1.35;
   const NOTICE_WP_WEBP_QUALITY = 0.95;
   let noticeWallpapers = null;
   let wallpaperPageHidden = false;
@@ -4876,18 +4882,22 @@
     const sx = source.width / width, sy = source.height / height;
     const input = source.data;
     const output = new Uint8ClampedArray(width * height * 4);
-    // Integrate source pixel coverage, rather than sampling a few points from
-    // thin lines. Yield between row chunks so the renderer main thread stays responsive.
+    // Overlap adjacent footprints slightly to low-pass thin lines before the
+    // browser's final bilinear pass. Keep their centres fixed and renormalise
+    // clipped edges, including partially transparent pixels.
+    const margin = (NOTICE_WP_FILTER_WIDTH - 1) / 2;
     let sliceStart = performance.now();
     for (let y = 0; y < height; y++) {
       if (entry && y > 0 && (y & 3) === 0 && performance.now() - sliceStart >= NOTICE_WP_SLICE_MS) {
         if (!(await yieldNoticeWork(entry))) return null;
         sliceStart = performance.now();
       }
-      const y0 = y * sy, y1 = (y + 1) * sy;
+      const y0 = Math.max(0, (y - margin) * sy);
+      const y1 = Math.min(source.height, (y + 1 + margin) * sy);
       const j0 = Math.floor(y0), j1 = Math.min(source.height, Math.ceil(y1));
       for (let x = 0; x < width; x++) {
-        const x0 = x * sx, x1 = (x + 1) * sx;
+        const x0 = Math.max(0, (x - margin) * sx);
+        const x1 = Math.min(source.width, (x + 1 + margin) * sx);
         const i0 = Math.floor(x0), i1 = Math.min(source.width, Math.ceil(x1));
         let r = 0, g = 0, b = 0, a = 0;
         for (let j = j0; j < j1; j++) {
@@ -4907,7 +4917,7 @@
           output[k] = r / a;
           output[k + 1] = g / a;
           output[k + 2] = b / a;
-          output[k + 3] = a * 255 / (sx * sy);
+          output[k + 3] = a * 255 / ((x1 - x0) * (y1 - y0));
         }
       }
     }
@@ -4920,9 +4930,7 @@
       canvas.width = canvas.height = 0;
       return null;
     }
-    const result = ctx.createImageData(width, height);
-    result.data.set(output);
-    ctx.putImageData(result, 0, 0);
+    ctx.putImageData(new ImageData(output, width, height), 0, 0);
     return canvas;
   }
   function encodeNoticeCanvas(canvas, entry, mime, quality) {
@@ -4978,6 +4986,9 @@
   function prepareNoticeWallpapers(src) {
     if (noticeWallpapers?.src === src && !noticeWallpapers.cancelled) return noticeWallpapers.images;
     cancelNoticeWallpapers();
+    // QQ may copy styles from any surface. Only the main window needs to
+    // generate previews; other windows still provide the original fallback.
+    if (document.body.dataset.liuliScope !== 'main') return [];
     const entry = { src, images: [], cancelled: false, timer: 0, resolveYield: null, resolveEncode: null, reader: null, canvases: new Set() };
     noticeWallpapers = entry;
     (async () => {
@@ -4987,7 +4998,7 @@
       const pixels = await readNoticeSourcePixels(image, entry);
       if (!pixels || entry.cancelled || noticeWallpapers !== entry) return;
       for (const targetWidth of NOTICE_WP_TIERS) {
-        const width = Math.min(targetWidth, Math.floor(Math.sqrt(786432 * pixels.width / pixels.height)));
+        const width = Math.min(targetWidth, Math.floor(Math.sqrt(NOTICE_WP_MAX_PIXELS * pixels.width / pixels.height)));
         const height = Math.max(1, Math.round(width * pixels.height / pixels.width));
         if (width < 1 || pixels.width < Math.round(width * 1.5) || entry.images.some(item => item.width === width)) continue;
         const canvas = await downsampleNoticeBitmap(pixels, width, height, entry);
@@ -5116,6 +5127,11 @@
   let llWpLast = null;
   let llWpResizeRaf = 0;
   try {
+    window.addEventListener('liuli-scope', function () {
+      // The wallpaper can be loaded before the boot window becomes main.
+      if (document.body.dataset.liuliScope === 'main' && !noticeWallpapers && llWpLast?.src)
+        renderWallpaper(llWpLast);
+    });
     window.addEventListener('pagehide', function () {
       wallpaperPageHidden = true;
       if (llWpResizeRaf) cancelAnimationFrame(llWpResizeRaf);

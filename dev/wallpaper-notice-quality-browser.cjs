@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.argv[2] || 'playwright');
 const output = path.resolve(process.argv[4] || path.join(__dirname, '../../output/playwright/notice-quality'));
+const expectedWidths = [648, 832, 1056, 1280];
 const source = fs.readFileSync(path.join(__dirname, '../renderer/index.js'), 'utf8');
 function slice(start, end) {
   const from = source.indexOf(start), to = source.indexOf(end, from);
@@ -24,7 +25,7 @@ const runtime = `(() => {
   ${slice('  function normalizeAreaToRatio(', '  const LL_WP_DATAURL_BUDGET = ')}
   ${slice('  const LL_WP_DATAURL_BUDGET = ', '  let llWpRefresh = ')}
   installRouteScope();
-  window.fixture = { readImageFile, renderWallpaper, ratios, style: ensureWallpaperStyle, job: () => noticeWallpapers,
+  window.fixture = { readImageFile, renderWallpaper, downsampleNoticeBitmap, ratios, style: ensureWallpaperStyle, job: () => noticeWallpapers,
     theme: compileActiveThemeCss(${JSON.stringify(theme)}) };
 })();`;
 
@@ -128,6 +129,36 @@ async function metrics(page, target, ref, width, height) {
 
 const png = data => Buffer.from(data.split(',')[1], 'base64');
 const url = buffer => 'data:image/png;base64,' + buffer.toString('base64');
+// Repainting the very same texture on Windows can round a few colour channels
+// by one code value at fractional device scales. Decode the PNGs before
+// deciding they differ. A changed alpha, a >1-level error or a widespread
+// one-level tint is still a failure. The independent quality gate is unchanged.
+async function samePaint(page, a, b) {
+  if (a.equals(b)) return true;
+  return page.evaluate(async sources => {
+    const [x, y] = await Promise.all(sources.map(async src => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      return ctx.getImageData(0, 0, image.width, image.height);
+    }));
+    if (x.width !== y.width || x.height !== y.height) return false;
+    let changed = 0;
+    for (let i = 0; i < x.data.length; i += 4) {
+      if (x.data[i + 3] !== y.data[i + 3]) return false;
+      const diff = Math.max(Math.abs(x.data[i] - y.data[i]), Math.abs(x.data[i + 1] - y.data[i + 1]),
+        Math.abs(x.data[i + 2] - y.data[i + 2]));
+      if (diff > 1) return false;
+      if (diff) changed++;
+    }
+    return changed <= x.width * x.height * .005;
+  }, [url(a), url(b)]);
+}
 const fixture = (w, h) => `<!doctype html><style id="theme"></style><style>html,body{margin:0!important;background:transparent!important}#app{width:${w}px!important;height:${h}px!important;background:transparent!important;--ll-veil-rgb:0,0,0;--ll-wallpaper-dim:.12}</style><div id="app"><div id="msg"></div></div>`;
 
 async function comparison(page, images, width, height) {
@@ -157,10 +188,32 @@ async function exerciseLifecycle(browser, results, failures) {
     await page.goto('http://fixture.test/#/main');
     await page.addScriptTag({ content: runtime });
     const { raw, imported } = await createBitmap(page, 2560, 1152);
+    const edges = await page.evaluate(async () => {
+      const pixels = new ImageData(9, 7);
+      for (let i = 0; i < pixels.data.length; i += 4) pixels.data.set([255, 0, 0, 128], i);
+      const canvas = await fixture.downsampleNoticeBitmap(pixels, 4, 3);
+      const result = canvas.getContext('2d').getImageData(0, 0, 4, 3).data;
+      canvas.width = canvas.height = 0;
+      return [...result];
+    });
+    assert.deepEqual(edges, Array(12).fill([255, 0, 0, 128]).flat(), 'Clipped filter edges changed opacity');
+    const scopes = await page.evaluate(src => {
+      const result = [];
+      for (const hash of ['#/chat', '#/setting', '#/blank', '#/main']) {
+        location.hash = hash;
+        window.dispatchEvent(new Event('liuli-route'));
+        if (hash !== '#/main') fixture.renderWallpaper({ src });
+        result.push([fixture.style().textContent.includes(src), !!fixture.job()]);
+      }
+      fixture.renderWallpaper(null);
+      return result;
+    }, imported.dataUrl);
+    assert.deepEqual(scopes, [[true, false], [true, false], [true, false], [true, true]],
+      'Only the main window should prepare a notification preview, including after a boot transition');
     for (const mode of ['hide only', 'queued resize', 'latest source', 'hidden clear', 'hidden excluded route',
       'hide while reading', 'webp null', 'webp throws', 'both fail', 'no toBlob']) {
       try {
-        const outcome = await page.evaluate(async ({ mode, src, alternate }) => {
+        const outcome = await page.evaluate(async ({ mode, src, alternate, expectedWidths }) => {
           const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
           const event = name => window.dispatchEvent(new Event(name));
           const render = value => fixture.renderWallpaper(value && { src: value });
@@ -221,7 +274,7 @@ async function exerciseLifecycle(browser, results, failures) {
             const first = snapshot(), job = fixture.job();
             let afterHide, whileHidden, resumed, again, latestJob, hiddenSnapshots;
             if (codec) {
-              await until(() => fixture.job()?.images.length === 3 || mode === 'both fail' && blobs.length === 6);
+              await until(() => fixture.job()?.images.length === expectedWidths.length || mode === 'both fail' && blobs.length === expectedWidths.length * 2);
               await wait(80);
             } else {
               await until(() => hidden);
@@ -255,7 +308,7 @@ async function exerciseLifecycle(browser, results, failures) {
                 const secondHide = snapshot();
                 event('pageshow');
                 event('pageshow');
-                await until(() => fixture.job()?.images.length === 3);
+                await until(() => fixture.job()?.images.length === expectedWidths.length);
                 await wait(80);
                 again = { hidden: secondHide, resumed: snapshot() };
               }
@@ -271,7 +324,7 @@ async function exerciseLifecycle(browser, results, failures) {
             FileReader.prototype.readAsDataURL = read;
             document.createElement = create;
           }
-        }, { mode, src: imported.dataUrl, alternate: raw });
+        }, { mode, src: imported.dataUrl, alternate: raw, expectedWidths });
         results.push(outcome);
         const { first, afterHide, whileHidden, resumed, again, final } = outcome;
         assert(first.original && first.encodes === 0, 'Original wallpaper was not immediate');
@@ -287,21 +340,21 @@ async function exerciseLifecycle(browser, results, failures) {
             assert.equal(resumed.encodes, 1);
             assert.equal(resumed.active, false);
           } else {
-            assert.deepEqual(resumed.widths, [512, 768, 1024]);
-            assert.equal(resumed.encodes, 4);
+            assert.deepEqual(resumed.widths, expectedWidths);
+            assert.equal(resumed.encodes, 1 + expectedWidths.length);
             assert.equal(resumed.original, mode !== 'latest source');
             assert.equal(resumed.latest, mode === 'latest source');
             if (again) {
               assert.deepEqual(again.hidden, { ...resumed, active: false, widths: [], formats: [] });
-              assert.deepEqual(again.resumed, { ...resumed, encodes: 7 });
+              assert.deepEqual(again.resumed, { ...resumed, encodes: 1 + 2 * expectedWidths.length });
             } else assert.equal(outcome.resumedSameJob, true);
           }
         } else if (mode === 'both fail') {
-          assert.deepEqual(final, { ...first, encodes: 6 });
+          assert.deepEqual(final, { ...first, encodes: expectedWidths.length * 2 });
         } else {
-          assert.deepEqual(final.widths, [512, 768, 1024]);
-          assert.deepEqual(final.formats, Array(3).fill(mode === 'no toBlob' ? 'data:image/webp' : 'data:image/png'));
-          assert.equal(final.encodes, mode === 'no toBlob' ? 3 : 6);
+          assert.deepEqual(final.widths, expectedWidths);
+          assert.deepEqual(final.formats, expectedWidths.map(() => mode === 'no toBlob' ? 'data:image/webp' : 'data:image/png'));
+          assert.equal(final.encodes, expectedWidths.length * (mode === 'no toBlob' ? 1 : 2));
         }
       } catch (error) { failures.push({ label: mode, reason: error.message }); }
     }
@@ -330,7 +383,7 @@ async function exerciseLifecycle(browser, results, failures) {
     // Count actual preview encodes (both synchronous toDataURL and async toBlob),
     // track temporary canvases for resource reclamation, and record main-thread
     // long tasks and RAF frame gaps across full preview preparation.
-    await main.evaluate(() => {
+    await main.evaluate(maxPreviewWidth => {
       window.encodes = 0;
       window.longTasks = [];
       window.frameGaps = [];
@@ -354,17 +407,17 @@ async function exerciseLifecycle(browser, results, failures) {
       const isPreviewMime = mime => mime === 'image/png' || mime === 'image/webp';
       const encode = HTMLCanvasElement.prototype.toDataURL;
       HTMLCanvasElement.prototype.toDataURL = function (...args) {
-        if (isPreviewMime(args[0]) && this.width > 0 && this.width <= 1024) window.encodes++;
+        if (isPreviewMime(args[0]) && this.width > 0 && this.width <= maxPreviewWidth) window.encodes++;
         return encode.apply(this, args);
       };
       const encodeBlob = HTMLCanvasElement.prototype.toBlob;
       if (typeof encodeBlob === 'function') {
         HTMLCanvasElement.prototype.toBlob = function (cb, ...args) {
-          if (isPreviewMime(args[0]) && this.width > 0 && this.width <= 1024) window.encodes++;
+          if (isPreviewMime(args[0]) && this.width > 0 && this.width <= maxPreviewWidth) window.encodes++;
           return encodeBlob.call(this, cb, ...args);
         };
       }
-    });
+    }, Math.max(...expectedWidths));
     for (const [sw, sh] of [[2560, 1152], [1920, 1440]]) {
       const { raw, imported } = await createBitmap(main, sw, sh);
       // Wait for bitmap generation work to settle before measuring cold prep.
@@ -480,8 +533,9 @@ async function exerciseLifecycle(browser, results, failures) {
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
             save('waited', await capture());
           };
-          if (!fallback.equals(direct)) await preserveMismatch('initial', { fallback, direct });
-          assert(fallback.equals(direct), 'Initial full-size fallback changed notification paint');
+          const fallbackMatches = await samePaint(main, fallback, direct);
+          if (!fallbackMatches) await preserveMismatch('initial', { fallback, direct });
+          assert(fallbackMatches, 'Initial full-size fallback changed notification paint');
           for (const [name, data] of Object.entries({ candidate, direct, directRaw, reference: png(ref), lossless: png(lossless) }))
             fs.writeFileSync(path.join(output, label + '-' + name + '.png'), data);
           const [full, zoom] = await comparison(main, [url(direct), url(candidate), ref], physical.width, physical.height);
@@ -508,8 +562,9 @@ async function exerciseLifecycle(browser, results, failures) {
           const repeat = await capture();
           result.repeatPaintMs = performance.now() - repeatStart;
           console.log(JSON.stringify(result));
-          if (!candidate.equals(repeat)) await preserveMismatch('reuse', { candidate, repeat });
-          assert(candidate.equals(repeat), 'Repeated notification changed pixels');
+          const repeatMatches = await samePaint(main, candidate, repeat);
+          if (!repeatMatches) await preserveMismatch('reuse', { candidate, repeat });
+          assert(repeatMatches, 'Repeated notification changed pixels');
           for (const state of [{ src: imported.dataUrl, fit: 'contain' }, { src: imported.dataUrl, fit: 'stretch' },
             { src: imported.dataUrl, fit: 'cover', area: { x: .23, y: .13, w: .45, h: .6 } }]) {
             const original = await checkOriginal('main', state);
