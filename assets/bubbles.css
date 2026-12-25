@@ -21,7 +21,6 @@
   border-radius: 14px 4px 14px 14px !important;
   background: rgba(var(--ll-brand-rgb), 0.42) !important;
   border: none !important;
-  padding: 8px 13px 8px !important;
   position: relative !important;
   box-shadow: 0 1px 2px rgba(var(--ll-shadow-rgb), 0.16) !important;
 }
@@ -31,9 +30,13 @@
   border-radius: 4px 14px 14px 14px !important;
   background: rgba(var(--ll-acrylic), calc(var(--ll-material-opacity) + 0.16)) !important;
   border: none !important;
-  padding: 8px 13px 8px !important;
   position: relative !important;
   box-shadow: 0 1px 2px rgba(var(--ll-shadow-rgb), 0.16) !important;
+}
+
+/* Nine-slice skins keep the native bubble padding and their own outset. */
+.msg-content-container:is(.container--self, .container--others):where(:not(.container--personalization)) {
+  padding: 8px 13px 8px !important;
 }
 
 /* 富媒体/ark 卡片不要尾巴 */
@@ -840,11 +843,6 @@
     var(--on_bubble_guest_text, var(--bubble_guest_text, inherit))
   ) !important;
   --ll-bubble-self-link: var(--text_link, inherit) !important;
-}
-
-/* 给九宫格皮肤的文字留边。纯媒体在下方统一清除内边距。 */
-.message-container .message-content__wrapper .msg-content-container.container--personalization {
-  padding: 8px 20px !important;
 }
 
 .message-container
