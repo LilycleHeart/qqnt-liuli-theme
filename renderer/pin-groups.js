@@ -24,7 +24,8 @@
  * QQ 的 uniform viewport 只测隐藏 measure 行（64px），不能在真实
  * 首行额外加 28px。标题高度由 viewport-list 的固定 padding 保留，
  * 首行卸载后也不撤掉，所以展开时每条会话位置始终是 28 + index*64。
- * 折叠仍属于非等高行投影，尚不能保证原生 range/占位完全匹配。
+ * 长组折叠时保留原生行高，借助原生滚动逐段加载组尾，把标题放在
+ * 组尾的最后 36px 内。否则虚拟器看到的仍是一屏置顶，用户只看到占位。
  * ============================================================ */
 (() => {
   'use strict';
@@ -42,6 +43,9 @@
     'margin-top', 'margin-bottom', 'box-sizing', 'overflow', 'transition'];
   let toggleMotion = null;
   const HEAD_H = 28; // 小标题占的行顶部高度，和 pin-groups.css 保持一致
+  const FOLDED_H = HEAD_H + 8;
+  const VIRTUAL = 'data-liuli-pin-virtual';
+  let fold = null;
 
   // 当前配置。onToggleCollapsed 由 index.js 注入：回调里写回设置并重新 apply。
   const opts = {
@@ -236,6 +240,7 @@
 
   function clearMarks(scope = root) {
     if (!scope) return;
+    releaseRecycledRows(null);
     const nodes = scope.querySelectorAll('[data-liuli-pin], [data-liuli-pin-count]');
     for (const node of nodes) {
       node.removeAttribute(PIN);
@@ -246,6 +251,17 @@
     surfaceFirst = surfaceComplete = false;
     surfaceAnchor = null;
   }
+
+  function releaseRecycledRows(current) {
+    // The virtualizer can reattach a cached row even after this plugin has
+    // been disabled. Remove our old heading before the node leaves our scope.
+    for (const row of surfaceRun) {
+      if (current && row.parentElement === current) continue;
+      dropAttr(row, PIN);
+      dropAttr(row, COUNT);
+      row.querySelector(':scope > .liuli-pin-heading')?.remove();
+    }
+  }
   function clearRoot(scope) {
     if (!scope) return;
     scope.removeAttribute('data-liuli-pin-color');
@@ -255,9 +271,69 @@
     clearMarks(scope);
   }
 
+  // QQ only mounts the visible range plus its buffer. Removing a long pinned
+  // prefix from flow does not move that range (#99). Scroll to the real group
+  // boundary instead. Keep the last few pinned rows mounted but invisible.
+  function clearFold() {
+    if (!fold) return;
+    const { host, view, offset } = fold;
+    fold = null;
+    // Reset before removing the tail padding or the native scroll range can
+    // clamp scrollTop and make a header at the boundary look like a deep scroll.
+    if (Math.abs(view.scrollTop - offset) < 1) view.scrollTop = 0;
+    dropAttr(host, VIRTUAL);
+    host.style.removeProperty('--ll-pin-tail');
+  }
+
+  function updateFold(run, complete, measured, measurements) {
+    const top = inner.previousElementSibling, bottom = inner.nextElementSibling;
+    if (fold && (fold.view !== scroller || fold.list !== inner.parentElement)) clearFold();
+    if (!opts.collapsed || !top?.classList.contains('viewport-list__placeholder') ||
+        !bottom?.classList.contains('viewport-list__placeholder')) {
+      clearFold();
+      return;
+    }
+    if (!run.length) {
+      // Seeing only ordinary rows is normal deep in the list. At the folded
+      // boundary it means a bulk unpin removed the tail. Return to the start
+      // to discover any shorter group which now ends before this range.
+      if (fold && (atListTop(inner, measurements) ||
+          (Math.abs(scroller.scrollTop - fold.offset) < 1 && top.offsetHeight <= fold.offset &&
+            inner.firstElementChild?.classList.contains('recent-contact-item')))) clearFold();
+      return;
+    }
+    if (!fold) {
+      // Short groups fit QQ's five-row buffer. Keep their existing animation,
+      // and leave fully mounted lists alone regardless of the pin count.
+      if (!measured || (atListTop(inner, measurements) &&
+          ((complete && run.length < 5) || !placeholderHeight(bottom, measurements)))) return;
+      fold = { host: root, view: scroller, list: inner.parentElement, offset: 0 };
+      setAttr(root, VIRTUAL, '1');
+    }
+    const stride = measured?.offsetHeight || run[0].offsetHeight;
+    if (!stride || !scroller.clientHeight) return;
+    const start = Math.round(top.offsetHeight / stride);
+    const end = start + run.length;
+    const next = Math.max(0, end * stride + HEAD_H - FOLDED_H);
+    // Intervening ranges may still contain only pins when scrolling back to
+    // the top. Never allow such a partial range to lower the known boundary.
+    if (!complete && next < fold.offset) return;
+    const wasAtHeader = Math.abs(scroller.scrollTop - fold.offset) < 1;
+    fold.offset = next;
+    fold.count = start + countConversations(run);
+    // If there are fewer ordinary rows than one screen, the native maximum
+    // scrollTop would otherwise leave part of the hidden prefix in view.
+    const remaining = (inner.childElementCount - run.length) * stride + bottom.offsetHeight;
+    const tail = Math.max(0, scroller.clientHeight - FOLDED_H - remaining);
+    if (tail) root.style.setProperty('--ll-pin-tail', tail + 'px');
+    else root.style.removeProperty('--ll-pin-tail');
+    if ((wasAtHeader || scroller.scrollTop < next) && Math.abs(scroller.scrollTop - next) > 0.5)
+      scroller.scrollTop = next;
+  }
+
   function syncHeader(row, role, countText) {
     let header = toggleMotion?.heading?.row === row ? toggleMotion.heading.node : row.querySelector(':scope > .liuli-pin-heading');
-    if (role !== 'first' && role !== 'single') {
+    if (role !== 'first' && role !== 'single' && role !== 'folded') {
       if (header) header.remove();
       return;
     }
@@ -287,10 +363,12 @@
       stopToggleMotion();
       measurements.clear();
     }
+    releaseRecycledRows(nextInner);
     if (nextInner !== inner) inner = nextInner;
     // 滚动容器可能比 inner 晚出现（或者被整体替换），每次重算顺手校一次。
     bindScroll();
     if (!inner) {
+      clearFold();
       syncResize();
       clearMarks();
       return;
@@ -317,7 +395,8 @@
       (!afterRun && bottomSpace && bottomSpace.classList.contains('viewport-list__placeholder') &&
         placeholderHeight(bottomSpace, measurements) < 1);
     // 虚拟列表没渲染出组尾时只能确认下限，不能把首屏数量当成全部置顶数量。
-    const countText = String(count) + (completeRun ? '' : '+');
+    updateFold(run, completeRun, measuredFirst, measurements);
+    const countText = String(fold?.count ?? count) + (completeRun ? '' : '+');
 
     /* 先算出每行该是什么角色：
      *   first / single  只有真正的列表第一行才配拥有（小标题 + 上圆角）
@@ -331,6 +410,10 @@
       const tail = run[run.length - 1];
       const endsHere = completeRun;
       if (endsHere && run.length > 1) values.set(tail, 'last');
+      if (fold) {
+        values.set(run[0], 'mid');
+        if (completeRun) values.set(tail, 'folded');
+      }
     }
 
     // inner 里的每一行都要过一遍：被复用成普通会话的旧置顶行必须清干净。
@@ -345,7 +428,7 @@
       }
       setAttr(row, PIN, value);
       syncHeader(row, value, countText);
-      if (value === 'first' || value === 'single') setAttr(row, COUNT, countText);
+      if (value === 'first' || value === 'single' || value === 'folded') setAttr(row, COUNT, countText);
       else dropAttr(row, COUNT);
     }
     syncResize(run);
@@ -359,7 +442,8 @@
   function syncSurface(run, realFirst, completeRun) {
     surfaceAnchor = null;
     let surface = root.querySelector(':scope > .liuli-pin-surface');
-    const candidates = opts.collapsed && !toggleMotion ? run.slice(0, 1) : run;
+    const candidates = fold ? (completeRun ? run.slice(-1) : []) :
+      opts.collapsed && !toggleMotion ? run.slice(0, 1) : run;
     const rects = new Map();
     const rectOf = node => {
       if (!rects.has(node)) rects.set(node, node.getBoundingClientRect());
@@ -394,13 +478,14 @@
     const geometry = {
       scrollTop: scroller.scrollTop,
       scrollScale: toggleMotion ? 0 : surfaceScrollScale(),
-      firstTop: first.top - host.top - (realFirst && root.hasAttribute(PREFIX) ? HEAD_H : 0),
+      firstTop: fold ? last.bottom - host.top - FOLDED_H * (scroller.currentCSSZoom || 1) :
+        first.top - host.top - (realFirst && root.hasAttribute(PREFIX) ? HEAD_H : 0),
       lastBottom: last.bottom - host.top,
       viewTop: viewport.top - host.top,
       viewBottom: viewport.bottom - host.top,
       left: first.left - host.left,
       width: first.width,
-      realFirst,
+      realFirst: !!fold || realFirst,
       roundEnd: completeRun || opts.collapsed
     };
     // Finish all geometry reads before adding/styling our absolute paint nodes.
@@ -515,13 +600,18 @@
     if (typeof opts.onToggleCollapsed === 'function') opts.onToggleCollapsed(!opts.collapsed);
   }
 
+  function onScroll() {
+    if (fold && scroller.scrollTop < fold.offset - 0.5) scroller.scrollTop = fold.offset;
+    scheduleSurface();
+  }
+
   function bindScroll() {
     const next = root.querySelector('.q-scroll-view') || root;
     if (scroller === next) return;
-    if (scroller) scroller.removeEventListener('scroll', scheduleSurface);
+    if (scroller) scroller.removeEventListener('scroll', onScroll);
     scroller = next;
     surfaceAnchor = null;
-    if (scroller) scroller.addEventListener('scroll', scheduleSurface, { passive: true });
+    if (scroller) scroller.addEventListener('scroll', onScroll, { passive: true });
   }
 
   function reflectAttrs() {
@@ -590,6 +680,7 @@
   }
 
   function unbind() {
+    clearFold();
     stopToggleMotion();
     window.removeEventListener('resize', schedule);
     if (root) {
@@ -608,7 +699,7 @@
     }
     resizeTargets.clear();
     if (scroller) {
-      scroller.removeEventListener('scroll', scheduleSurface);
+      scroller.removeEventListener('scroll', onScroll);
       scroller = null;
     }
     if (frame) {
@@ -652,7 +743,7 @@
     if (!mount()) return;
     try {
       recompute();
-      if (before && root === previousRoot) animateToggle(before);
+      if (before && !fold && root === previousRoot) animateToggle(before);
     } catch (e) {}
   }
 

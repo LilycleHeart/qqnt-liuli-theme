@@ -121,7 +121,22 @@ body .recent-contact .recent-contact-item[data-liuli-pin] .secondary-info::after
   mask: var(--ll-pin-icon) center / contain no-repeat !important;
   pointer-events: none !important;
 }
-body .recent-contact[data-liuli-pin-collapsed='1']:not([data-liuli-pin-motion]) .recent-contact-item[data-liuli-pin]:not([data-liuli-pin='first']):not([data-liuli-pin='single']) {
+/* Keep QQ's virtualized slot size. Only the final 36px of the last pin
+ * remain in the viewport, with a clickable heading above the ordinary rows. */
+body .recent-contact[data-liuli-pin-virtual] .viewport-list {
+  padding-bottom: var(--ll-pin-tail, 0px) !important;
+  overflow-anchor: none;
+}
+body .recent-contact[data-liuli-pin-virtual] .recent-contact-item[data-liuli-pin] {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+body .recent-contact[data-liuli-pin-virtual] .recent-contact-item[data-liuli-pin='folded'] > .liuli-pin-heading {
+  top: calc(100% - 36px) !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+body .recent-contact[data-liuli-pin-collapsed='1']:not([data-liuli-pin-motion], [data-liuli-pin-virtual]) .recent-contact-item[data-liuli-pin]:not([data-liuli-pin='first']):not([data-liuli-pin='single']) {
   display: none !important;
 }
 body .recent-contact[data-liuli-pin-collapsed='1']:not([data-liuli-pin-motion]) .recent-contact-item:is([data-liuli-pin='first'], [data-liuli-pin='single']):not(#ll):not(#ll):not(#ll) {
