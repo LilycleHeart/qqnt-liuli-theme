@@ -287,6 +287,7 @@
     dock.resize.disconnect();
     dock.changes.disconnect();
     dock.content.removeAttribute('data-liuli-bottom-nav');
+    document.body.removeAttribute('data-liuli-classic-dock');
     dock.toolbar.removeAttribute('data-liuli-nav-grid');
     dock.toolbar.style.removeProperty('--liuli-nav-cols');
     dock.toolbar.style.removeProperty('--liuli-nav-rows');
@@ -349,6 +350,9 @@
     if (visible[next]) navTarget(visible[next]).focus();
   }
   function mountDock(content, toolbar) {
+    // The native navigation overflow menu is a direct child of body, outside
+    // the grid. Give its CSS a cheap scope without watching the message tree.
+    document.body.setAttribute('data-liuli-classic-dock', '');
     toolbar.setAttribute('data-liuli-nav-grid', '');
     const toggle = el('button', 'liuli-nav-expand');
     toggle.type = 'button';

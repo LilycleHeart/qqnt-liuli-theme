@@ -29,6 +29,9 @@ body,html{margin:0;overflow:hidden;font:14px sans-serif;--ll-acrylic:158,178,234
 .func-menu .icon-item{width:34px;height:34px;border:0}
 .sidebar button{background:#d3e4f7;color:#123}
 [aria-pressed="true"]{box-shadow:inset 0 0 0 2px #4671ab}
+@keyframes sidebarZoomOut { from{opacity:1} to{opacity:0} }
+.sidebar-more-menu-zoomOut {animation:sidebarZoomOut .2s ease}
+.sidebar-context-menu {position:fixed;box-sizing:border-box;width:112px;height:101px;z-index:100}
 `;
 const top = ['消息 34条未读', '联系人', '空间', '频道', '更多'];
 const bottom = ['收藏', '文件', '邮箱', '更多'];
@@ -36,7 +39,7 @@ const icon = '<svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="curr
 const sidebar = `<aside class="sidebar container-sidebar"><nav class="sidebar-nav">
   <div class="sidebar-wrapper" role="toolbar">
     <div class="sidebar__upper"><div class="nav sidebar__nav">${top.map((name, i) =>
-      '<button class="nav-item" aria-pressed="' + (!i) + '" aria-label="' + name + '" data-id="' + i + '">' +
+      '<button class="nav-item' + (i === 4 ? ' nav-item-more' : '') + '" aria-pressed="' + (!i) + '" aria-label="' + name + '" data-id="' + i + '">' +
       icon + (!i ? '<span class="q-badge-num">34</span>' : '') + '</button>').join('')}</div></div>
     <div class="sidebar__lower"><div class="func-menu sidebar__menu">${bottom.map((name, i) =>
       '<div class="func-menu__item_wrap"><div class="func-menu__item" role="button" aria-label="' + name +
@@ -101,6 +104,82 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
       assert.equal(new Set(points.map(p => Math.round(p[0]))).size, count);
     };
     await check(5);
+    // QQ mounts this popup under body and only removes it on animationend.
+    // A CSS-only visual hide would leave an invisible click target behind.
+    await main.evaluate(() => {
+      const trigger = document.querySelector('.nav-item-more');
+      let popup, closing;
+      window.exits = [];
+      const cancel = () => clearTimeout(closing);
+      const close = () => {
+        cancel();
+        closing = setTimeout(() => popup?.classList.replace('sidebar-more-menu-zoomIn-win', 'sidebar-more-menu-zoomOut'), 100);
+      };
+      trigger.addEventListener('mouseenter', () => {
+        cancel();
+        if (popup) {
+          popup.classList.replace('sidebar-more-menu-zoomOut', 'sidebar-more-menu-zoomIn-win');
+          return;
+        }
+        popup = document.createElement('div');
+        popup.className = 'q-context-menu q-context-menu__mixed-type sidebar-context-menu sidebar-more-menu-zoomIn-win';
+        popup.style.cssText = 'left:50px;top:' + (trigger.getBoundingClientRect().top - 70) + 'px';
+        popup.innerHTML = '<div class="q-context-menu-item">菜单项</div>';
+        popup.addEventListener('mouseenter', cancel);
+        popup.addEventListener('mouseleave', close);
+        popup.addEventListener('animationend', event => {
+          if (event.target !== popup || event.pseudoElement || event.animationName !== 'sidebarZoomOut') return;
+          exits.push(event.elapsedTime);
+          popup.remove();
+          popup = null;
+        });
+        document.body.append(popup);
+      });
+      trigger.addEventListener('mouseleave', close);
+    });
+    const trigger = main.locator('.nav-item-more');
+    const popup = main.locator('body > .sidebar-context-menu');
+    const hoverMenu = async () => {
+      await trigger.hover();
+      await popup.waitFor();
+      const r = await trigger.boundingBox(), m = await popup.boundingBox();
+      assert(Math.abs(r.y - m.y - m.height - 4) < 1, 'Native menu must clear the bottom dock by 4px');
+      const expected = Math.max(8, Math.min(r.x + r.width/2 - m.width/2, main.viewportSize().width - m.width - 8));
+      assert(Math.abs(m.x - expected) < 1, 'Native menu follows More after layout changes');
+      assert(await popup.evaluate(n => n.contains(document.elementFromPoint(n.getBoundingClientRect().x+55,n.getBoundingClientRect().y+50))));
+    };
+    const closed = async count => {
+      await popup.waitFor({ state:'detached' });
+      assert.equal(await main.evaluate(() => exits.length), count);
+    };
+    await hoverMenu();
+    await main.mouse.move(180, 320);
+    await closed(1);
+    await hoverMenu();
+    await popup.hover();
+    await main.waitForTimeout(300);
+    assert(await popup.isVisible(), 'Moving from trigger into menu must keep it open');
+    await main.mouse.move(150, 305);
+    await closed(2);
+    await hoverMenu();
+    await main.locator('[data-id="3"]').hover();
+    await closed(3);
+    await main.emulateMedia({ reducedMotion:'reduce' });
+    await hoverMenu();
+    await main.mouse.move(60, 320);
+    await closed(4);
+    assert(await main.evaluate(() => exits[3] < .001), 'Reduced motion must still fire the exit callback');
+    await main.emulateMedia({ reducedMotion:'no-preference' });
+    await main.evaluate(() => {
+      const clickMenu = document.createElement('div');
+      clickMenu.className='q-context-menu func-menu-more-component';
+      document.body.appendChild(clickMenu);
+      const style = getComputedStyle(clickMenu);
+      if(style.positionAnchor === '--ll-bottom-more' || style.animationName.includes('sidebarZoomOut') ||
+        style.pointerEvents === 'none') throw Error('Unrelated click menu was modified: ' +
+          [style.positionAnchor, style.animationName, style.pointerEvents].join(', '));
+      clickMenu.remove();
+    });
     assert(await main.locator('.q-badge-num').isVisible());
     assert.equal(await main.locator('[data-id="0"]').getAttribute('aria-pressed'), 'true');
     await main.locator('#last').click();
@@ -143,12 +222,18 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     await check(5);
     await main.setViewportSize({ width: 205, height: 480 });
     await check(3);
+    await toggle.click();
+    await hoverMenu();
+    await main.mouse.move(120, 235);
+    await closed(5);
+    await toggle.click();
     assert.equal(await main.evaluate(() => document.documentElement.scrollWidth), 205);
     await shell.evaluate(n => n.className = 'global-container container--wide');
     await toggle.waitFor({ state: 'detached' });
     await main.evaluate(() => document.body.dataset.liuliChatStyle = 'classic');
     await main.evaluate(() => LiuliLayout.applyAll());
     assert.equal(await container.getAttribute('data-liuli-bottom-nav'), null);
+    assert.equal(await main.locator('body[data-liuli-classic-dock]').count(), 0);
     assert.equal(await main.locator('[data-liuli-nav-slot]').count(), 0);
     await shell.evaluate(n => n.className = 'global-container container--narrow');
     await check(3);
@@ -193,7 +278,7 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     await nav.getByText('左侧（原版）').click();
     await toggle.waitFor({ state: 'detached' });
     assert.deepEqual(await side.boundingBox(), original);
-    assert.equal(await main.locator('[data-liuli-nav-slot],[data-liuli-nav-grid],[data-liuli-bottom-nav]').count(), 0);
+    assert.equal(await main.locator('[data-liuli-nav-slot],[data-liuli-nav-grid],[data-liuli-bottom-nav],[data-liuli-classic-dock]').count(), 0);
     assert.equal(await main.evaluate(() => JSON.parse(localStorage.getItem('liuli-layout-seen')).nav.length), 35);
     assert.deepEqual(errors, []);
     console.log('PASS classic bottom navigation, hit testing, native nodes, keyboard, settings, narrow width, shell/route changes and reset');

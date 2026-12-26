@@ -57,6 +57,13 @@ body .q-context-menu:not(.is-pure):not(#ll) {
   animation: none !important;
   box-shadow: none !important;
 }
+/* QQ waits for sidebarZoomOut's animationend before unmounting the upper
+ * navigation's hover menu. Do not apply this to the lower click menu.
+ * The reduced-motion rule below still lets that completion event fire. */
+body .q-context-menu.sidebar-context-menu.sidebar-more-menu-zoomOut:not(#ll) {
+  animation: sidebarZoomOut 120ms ease-out !important;
+  pointer-events: none !important;
+}
 body .q-context-menu:not(.is-pure):not(#ll)::before {
   animation: liuli-fade-in var(--ll-dur) var(--ll-ease) backwards;
   box-shadow: var(--ll-float-shadow) !important;
@@ -220,6 +227,7 @@ body .tab-item-mask.is-active {
 /* aux / setting 入场动画改由 installRouteScope() 按需注入 #liuli-aux-motion-style，主窗不承担 #app > * 匹配开销。 */
 
 @media (prefers-reduced-motion: reduce) {
+  body .q-context-menu.sidebar-context-menu.sidebar-more-menu-zoomOut:not(#ll),
   body *, body *::before, body *::after {
     animation-duration: 0.01ms !important;
     animation-delay: 0ms !important;

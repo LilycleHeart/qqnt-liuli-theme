@@ -328,6 +328,25 @@ body .q-context-menu.aio-right-click-menu.liuli-menu-sorted > .q-context-menu-se
   padding: 4px 0;
 }
 
+/* QQ teleports the classic More popover into body, outside the dock.
+ * Use the actual button's anchor after reordering instead of the left rail's
+ * fixed 50px offset. The inset on either side keeps edge items reachable. */
+@supports (position-area: top span-all) and (justify-self: anchor-center) {
+  [data-liuli-bottom-nav] [data-liuli-nav-grid] .nav-item-more[data-liuli-nav-slot] {
+    anchor-name: --ll-bottom-more;
+  }
+  body[data-liuli-scope='main'][data-liuli-classic-dock] >
+    .q-context-menu.sidebar-context-menu:is(.sidebar-more-menu-zoomIn, .sidebar-more-menu-zoomIn-win, .sidebar-more-menu-zoomOut) {
+    position-anchor: --ll-bottom-more;
+    position-area: top span-all;
+    inset: auto !important;
+    margin: 0 8px 4px !important;
+    justify-self: anchor-center;
+    align-self: end;
+    transform-origin: center bottom !important;
+  }
+}
+
 /* ════════════════════════════════════════════════════════════
  * 需求 B：左侧导航栏「固定」（body[data-liuli-nav-pin]）
  * ------------------------------------------------------------
