@@ -19,6 +19,7 @@ const SCRIPTS = [
   // window.__liuliPinGroups.apply。
   'renderer/pin-groups.js',
   'renderer/video-wallpaper.js',
+  'renderer/wallpaper-ui.js',
   'renderer/remote-wallpaper.js',
   'renderer/wallpaper-engine.js',
   'renderer/background-performance.js',

@@ -598,65 +598,6 @@ body[data-liuli-chat-style='classic'] .liuli-shadow-preview__text {
   white-space: nowrap;
   max-width: 260px;
 }
-.liuli-embedded .liuli-we,
-.liuli-embedded .liuli-remote-wp {
-  font-size: 13px;
-  color: var(--ll-on-glass);
-}
-.liuli-embedded .liuli-we :is(select, input[type='number']),
-.liuli-embedded .liuli-remote-wp :is(input[type='url'], input[type='number']) {
-  display: inline-block !important;
-  box-sizing: border-box !important;
-  min-width: 0;
-  width: 84px;
-  height: 30px !important;
-  padding: 0 8px !important;
-  border-radius: 8px;
-  border: 1px solid rgba(var(--ll-on-glass-rgb), .2) !important;
-  background: rgba(var(--ll-acrylic), .5) !important;
-  color: var(--ll-on-glass) !important;
-  font: inherit;
-  user-select: text;
-}
-.liuli-embedded .liuli-remote-wp input[type='url'] {
-  flex: 1 1 190px;
-  width: 100%;
-}
-.liuli-embedded .liuli-remote-wp input[type='url']:not(:focus) {
-  -webkit-text-security: disc;
-}
-.liuli-embedded .liuli-we :is(select, input, button):focus-visible,
-.liuli-embedded .liuli-remote-wp input:focus-visible {
-  outline: 2px solid var(--ll-brand);
-  outline-offset: 1px;
-}
-.liuli-embedded .liuli-we label:not([hidden]),
-.liuli-embedded .liuli-remote-wp label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.liuli-embedded .liuli-we label[hidden] { display: none !important; }
-.liuli-embedded .liuli-we select {
-  width: auto;
-  max-width: 100%;
-  cursor: pointer;
-}
-.liuli-embedded .liuli-we option {
-  background: rgb(var(--ll-acrylic));
-  color: var(--ll-on-glass);
-}
-.liuli-embedded .liuli-we .liuli-wp-actions { gap: 10px 14px; }
-.liuli-embedded .liuli-we-source > label { min-width: 0; }
-.liuli-embedded .liuli-we-source > label:first-child { flex: 1 1 166px; }
-.liuli-embedded .liuli-we-source > label:first-child select { flex: 1; }
-.liuli-embedded .liuli-we label { white-space: nowrap; }
-.liuli-embedded .liuli-we input[type='checkbox'] { accent-color: var(--ll-brand); }
-.liuli-we-status,
-.liuli-remote-status {
-  font-size: 12px;
-  color: var(--ll-on-glass-2);
-}
 .liuli-btn {
   appearance: none;
   height: 30px;

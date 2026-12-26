@@ -33,7 +33,7 @@
     return null;
   }
 
-  async function readMedia(id, meta, valid) {
+  async function readMedia(id, meta, valid, progress) {
     const video = meta.type === 'video';
     if (!(video ? /^video\/(?:mp4|webm)$/ : /^image\/(?:png|jpeg|gif|webp)$/).test(meta.mime))
       throw new Error('format');
@@ -55,12 +55,13 @@
       if (!bytes.length || received > meta.size || !!chunk.done !== (received === meta.size))
         throw new Error('read');
       parts.push(bytes);
+      progress?.(Math.round(100 * received / meta.size));
     }
     return new Blob(parts, {type:meta.mime});
   }
 
   function create({ beforeChoose, revision, prepare, apply, discard }) {
-    let active = null, hidden = false, refreshUI;
+    let active = null, hidden = false, refreshUI, refreshProgress;
     const isUI = () => ['main', 'setting'].includes(document.body?.dataset.liuliScope);
     const close = (id, ticket) => host({action:'close', id, ticket}).catch(() => {});
     function cancel() {
@@ -116,7 +117,7 @@
           return;
         }
         const decode = async item => {
-          const blob = await readMedia(id, item, valid);
+          const blob = await readMedia(id, item, valid, refreshProgress);
           if (!valid() || rev !== revision()) throw new Error('stale');
           return prepare(blob, item.type);
         };
@@ -149,76 +150,182 @@
     }
 
     function mount(parent) {
-      const block = document.createElement('div');
-      block.className = 'liuli-wp-block liuli-we';
-      block.innerHTML = '<div class="liuli-wp-title">Wallpaper Engine</div>' +
-        '<div class="liuli-wp-actions liuli-we-source">' +
-          '<label>来源<select aria-label="小红车壁纸来源">' +
-            '<option value="current">当前桌面壁纸</option>' +
-            '<option value="playlist">播放列表随机</option>' +
-            '<option value="library">本地壁纸库随机</option>' +
-          '</select></label>' +
-          '<label>显示器<select aria-label="小红车显示器"></select></label>' +
-          '<button type="button" class="liuli-btn liuli-btn--ghost">检测小红车</button>' +
-        '</div>' +
-        '<div class="liuli-wp-actions liuli-we-controls">' +
-          '<button type="button" class="liuli-btn liuli-btn--primary">立即同步</button>' +
-          '<label><input type="checkbox" aria-label="自动同步小红车壁纸"><span>自动同步</span></label>' +
-          '<label>每 <input type="number" aria-label="小红车刷新间隔（分钟）" min="1" max="10080" step="1"> 分钟</label>' +
-        '</div>' +
-        '<div role="status" class="liuli-we-status" aria-live="polite"></div>' +
-        '<div class="liuli-wp-note">只更换 QQ 壁纸，不改变桌面。支持本地图片和 100 MB 以内的 MP4、WebM 视频。场景、网页和不兼容视频使用项目预览图。切换至本地或网络壁纸会暂停同步。</div>';
+      const ui = window.LiuliWallpaperUI;
+      const block = document.createElement('section');
+      block.className = 'liuli-we liuli-wall-card';
+      block.setAttribute('aria-label', 'Wallpaper Engine');
+      block.innerHTML =
+        '<div class="liuli-wall-heading"><span class="liuli-wall-mark">' + ui.icon('engine', 21) + '</span>' +
+          '<h3>Wallpaper Engine</h3><span class="liuli-we-badge"></span>' +
+          '<button type="button" class="liuli-we-detect" aria-label="检测小红车"></button></div>' +
+        '<div class="liuli-we-modes" role="radiogroup" aria-label="小红车壁纸来源"></div>' +
+        '<div class="liuli-wall-row liuli-we-display"><div class="liuli-wall-row-label">' +
+          ui.icon('monitor', 17) + '<span>显示器</span></div>' +
+          '<div class="liuli-we-screens" role="radiogroup" aria-label="小红车显示器"></div></div>' +
+        '<div class="liuli-wall-row liuli-we-schedule"><div class="liuli-wall-row-label">' +
+          ui.icon('clock', 17) + '<span></span></div>' +
+          '<div class="liuli-wall-timing">' + ui.intervalMarkup('小红车刷新间隔（分钟）') +
+          ui.switchMarkup('自动同步小红车壁纸') + '</div></div>' +
+        '<div class="liuli-wall-footer"><div class="liuli-we-feedback"><div role="status" class="liuli-we-status" aria-live="polite"></div>' +
+          '<progress aria-label="读取壁纸进度" max="100" hidden></progress></div>' +
+          '<button type="button" class="liuli-btn liuli-btn--primary"></button></div>' +
+        '<details class="liuli-we-help"><summary>' + ui.icon('info',14) + '支持的壁纸与同步说明' + ui.icon('down',13) + '</summary>' +
+          '<p>只更换 QQ 壁纸，不改变桌面。支持图片与 100 MiB 以内的 MP4、WebM 视频。场景、网页及不兼容视频使用项目预览图。</p>' +
+          '<p>多屏先点「检测」，再选显示器。切换到本地或网络壁纸后会暂停同步。若显示「本地配置」，使用的是小红车最近保存的项目。</p></details>';
       parent.appendChild(block);
-      const [mode, screen] = block.querySelectorAll('select');
-      const [detect, now] = block.querySelectorAll('button');
-      const auto = block.querySelector('input[type=checkbox]');
-      const minutes = block.querySelector('input[type=number]');
-      const status = block.querySelector('[role=status]');
-      let detecting = false, detection = 0, screens = 1;
-      function displayCount(count, index) {
-        if (Number.isInteger(count) && count > 0) screens = Math.min(count, 32);
-        const length = Math.max(screens, index + 1);
-        if (length !== screen.length) {
-          screen.replaceChildren();
-          for (let i = 0; i < length; i++) screen.add(new Option('显示器 ' + (i + 1), String(i)));
-        }
-        screen.value = String(index);
+      const detect = block.querySelector('.liuli-we-detect');
+      const badge = block.querySelector('.liuli-we-badge');
+      const source = block.querySelector('.liuli-we-modes');
+      const screens = block.querySelector('.liuli-we-screens');
+      const now = block.querySelector('.liuli-btn--primary');
+      const auto = block.querySelector('[type="checkbox"]');
+      const interval = block.querySelector('[type="number"]');
+      const schedule = block.querySelector('.liuli-we-schedule .liuli-wall-row-label span');
+      const status = block.querySelector('[role="status"]');
+      const meter = block.querySelector('progress');
+      const refreshSteps = ui.bindStepper(block);
+      let detecting = false, detection = 0, screenCount = 1, probe;
+      let mode = defaults.mode, monitor = 0;
+
+      function radio(group, value, label, content, select) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.value = String(value);
+        b.setAttribute('aria-label', label);
+        b.setAttribute('role', 'radio');
+        b.innerHTML = content;
+        b.addEventListener('click', () => {
+          if (b.getAttribute('aria-checked') !== 'true') select(value);
+        });
+        group.appendChild(b);
       }
-      const sourceLabel = source => source === 'api' ? '官方接口' : source === 'config' ? '本地配置' : '本地项目';
+      function mark(group, value) {
+        for (const b of group.children) {
+          const selected = b.dataset.value === String(value);
+          b.setAttribute('aria-checked', String(selected));
+          b.tabIndex = selected ? 0 : -1;
+          b.disabled = !!active;
+        }
+      }
+      for (const group of [source, screens]) {
+        group.addEventListener('keydown', e => {
+          const items = [...group.children], pos = items.indexOf(e.target);
+          if (pos < 0 || active) return;
+          const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 :
+            ['ArrowLeft', 'ArrowUp'].includes(e.key) ? (pos + items.length - 1) % items.length :
+            ['ArrowRight', 'ArrowDown'].includes(e.key) ? (pos + 1) % items.length : -1;
+          if (next < 0) return;
+          e.preventDefault();
+          items[next].focus();
+          items[next].click();
+        });
+      }
+      for (const [key, label, detail] of [
+        ['current', '当前桌面', '跟随屏幕壁纸'],
+        ['playlist', '播放列表', '从列表中随机'],
+        ['library', '本地壁纸库', '从已下载项目随机']
+      ]) {
+        const title = key === 'library' ? '本地<span class="liuli-we-long-label">壁纸</span>库' : label;
+        radio(source, key, label, ui.sourceArt(key) +
+          '<span class="liuli-we-radio-check">' + ui.icon('check', 12) + '</span><strong>' + title +
+          '</strong><small>' + detail + '</small>', value => { mode = value; selectSource(); });
+      }
+
+      function drawScreens() {
+        const count = Math.max(screenCount, monitor + 1);
+        if (count !== screens.childElementCount) {
+          screens.replaceChildren();
+          for (let i = 0; i < count; i++) {
+            const label = '显示器 ' + (i + 1);
+            radio(screens, i, label, '<span>' + label + '</span>', value => {
+              monitor = value;
+              selectSource();
+            });
+          }
+        }
+        mark(screens, monitor);
+        screens.parentElement.hidden = mode === 'library';
+      }
+      function showConnection(cfg) {
+        const label = detecting ? '检测中' : probe?.running ? '已连接' :
+          probe?.available ? '本地配置' : probe ? '未运行' :
+          cfg?.status === 'ok' || cfg?.status === 'same' ? '已同步' : '未检测';
+        badge.textContent = label;
+        badge.dataset.state = detecting ? 'busy' : probe?.running || label === '已同步' ? 'online' : 'idle';
+        ui.button(detect, 'sync', detecting ? '检测中' : probe ? '重新检测' : '检测');
+        detect.title = probe ? '重新检测 Wallpaper Engine' : '检测 Wallpaper Engine';
+        detect.setAttribute('aria-busy', String(detecting));
+        detect.disabled = detecting || !!active;
+      }
+      const sourceLabel = value => value === 'api' ? '官方接口' : value === 'config' ? '本地配置' : '本地项目';
+      refreshProgress = percent => {
+        if (meter.hidden || meter.getAttribute('value') === String(percent)) return;
+        meter.value = percent;
+        status.textContent = percent === 100 ? '正在准备壁纸…' : '正在读取壁纸 · ' + percent + '%';
+      };
       refreshUI = (cfg, message) => {
         const current = cfg || defaults;
-        mode.value = current.mode;
-        displayCount(cfg?.monitorCount, current.monitor);
-        screen.parentElement.hidden = current.mode === 'library';
+        mode = current.mode;
+        monitor = current.monitor;
+        if (!probe && validMonitor(current.monitorCount - 1)) screenCount = current.monitorCount;
+        showConnection(current);
+        drawScreens();
+        mark(source, mode);
         auto.checked = current.auto;
-        if (document.activeElement !== minutes) minutes.value = current.minutes;
-        detect.disabled = detecting || !!active;
-        mode.disabled = screen.disabled = minutes.disabled = now.disabled = !!active;
-        const follow = current.mode === 'current';
-        now.textContent = active ? '正在读取…' : follow ? '立即同步' : '随机换一张';
-        auto.nextElementSibling.textContent = follow ? '自动同步' : '定时随机';
+        if (document.activeElement !== interval) interval.value = current.minutes;
+        interval.disabled = !!active;
+        interval.removeAttribute('aria-invalid');
+        refreshSteps();
+        const follow = mode === 'current';
+        const action = follow ? '立即同步' : '随机换一张';
+        ui.button(now, active ? 'close' : follow ? 'sync' : 'shuffle', active ? '取消读取' : action);
+        now.classList.toggle('is-cancel', !!active);
+        meter.parentElement.setAttribute('aria-busy', String(!!active));
+        schedule.textContent = follow ? '自动同步' : '定时随机';
+        auto.setAttribute('aria-label', schedule.textContent);
+        block.dataset.automatic = String(auto.checked);
+        const failure = Object.hasOwn(reasons, current.status);
+        meter.hidden = !active;
+        if (active) meter.removeAttribute('value');
+        status.dataset.tone = (failure && !message) || message === reasons.storage || message === reasons.unavailable ? 'error' : 'normal';
         const details = [];
         if (message) details.push(message);
-        else if (active) details.push('正在读取 Wallpaper Engine…');
-        else if (Object.hasOwn(reasons, current.status)) details.push(reasons[current.status] + '，已保留原壁纸');
+        else if (active) details.push('正在从小红车读取壁纸…');
+        else if (failure) details.push(reasons[current.status] + '，已保留原壁纸');
         else if (current.status === 'ok' || current.status === 'same') {
           details.push((current.status === 'same' ? '壁纸未变化' : '已应用') + ' · ' + resultLabel[current.type]);
-          if (current.mode === 'current') details.push(sourceLabel(current.source));
+          if (follow) details.push(sourceLabel(current.source));
           else if (current.count) details.push(current.count + ' 项可选');
-        } else details.push('可先检测显示器和播放列表');
-        if (current.auto && !active) details.push('每 ' + current.minutes + ' 分钟刷新');
-        status.textContent = details.join(' · ');
+        } else details.push(follow ? '仅同步到 QQ，不改变桌面' :
+          mode === 'playlist' ? '使用选中屏幕的播放列表' : '从创意工坊和自制项目中选取');
+        const scheduled = current.auto && !active && !failure && !message;
+        if (scheduled) {
+          const next = new Date(current.lastAttempt + current.minutes * 60000);
+          const time = next.toLocaleTimeString('zh-CN', {hour:'2-digit',minute:'2-digit',hour12:false});
+          if (next.getTime() > Date.now() && current.minutes < 1440) details.push('下次约\u00a0' + time);
+          else details.push('每 ' + current.minutes + ' 分钟');
+        }
+        status.replaceChildren();
+        details.forEach((part, i) => {
+          const span = document.createElement('span');
+          span.textContent = part;
+          if (i) span.className = 'liuli-we-extra';
+          if (scheduled && i === details.length - 1) span.classList.add('liuli-we-next');
+          status.appendChild(span);
+        });
       };
       function submit(run) {
-        const interval = minutes.valueAsNumber;
-        if (!validPeriod(interval)) {
+        const minutes = interval.valueAsNumber;
+        if (!validPeriod(minutes)) {
+          interval.setAttribute('aria-invalid', 'true');
+          status.dataset.tone = 'error';
           status.textContent = '请输入 1 到 10080 之间的整数分钟';
           auto.checked = !!read()?.auto;
-          minutes.focus();
+          interval.focus();
           return;
         }
-        const cfg = { ...read(), mode:mode.value, monitor:Number(screen.value), minutes:interval,
-          auto:auto.checked, id:newId(), status:'', lastAttempt:Date.now() };
+        const cfg = { ...read(), mode, monitor, minutes, auto:auto.checked, id:newId(),
+          status:'', lastAttempt:Date.now(), monitorCount:screenCount };
         if (run) {
           beforeChoose();
           update(cfg);
@@ -229,32 +336,35 @@
         detecting = false;
         submit(auto.checked);
       }
-      mode.addEventListener('change', selectSource);
-      screen.addEventListener('change', selectSource);
-      minutes.addEventListener('change', () => submit(false));
-      now.addEventListener('click', () => submit(true));
+      interval.addEventListener('change', () => submit(false));
+      now.addEventListener('click', () => {
+        if (!active) return submit(true);
+        pause();
+        status.textContent = '已取消读取，保留原壁纸';
+      });
       auto.addEventListener('change', () => auto.checked ? submit(true) : pause());
       detect.addEventListener('click', async () => {
         const sequence = ++detection;
         detecting = true;
-        detect.disabled = true;
-        status.textContent = '正在检测…';
+        probe = null;
+        showConnection(read());
+        status.dataset.tone = 'normal';
+        status.textContent = '正在检测显示器与播放列表…';
         let message = reasons.unavailable;
         try {
-          const info = await host({action:'detect', monitor:Number(screen.value)});
+          const info = await host({action:'detect', monitor});
           if (sequence !== detection) return;
           if (info && !info.error) {
-            displayCount(info.monitorCount, Number(screen.value));
-            message = (info.running ? '小红车运行中' : '未检测到运行中的小红车') +
-              ' · ' + (info.monitorCount || 0) + ' 块显示器 · ' +
+            probe = info;
+            if (validMonitor(info.monitorCount - 1)) screenCount = info.monitorCount;
+            message = (info.monitorCount || 0) + ' 块屏幕 · ' +
               (info.available ? sourceLabel(info.source) : '当前壁纸不可用') +
               ' · 播放列表 ' + (info.playlistCount || 0) + ' 项';
           }
-        } catch (_) { /* Keep private paths and native errors out of the page. */ }
+        } catch (_) { /* No native paths or raw exceptions in the page. */ }
         if (sequence === detection) {
           detecting = false;
-          detect.disabled = !!active;
-          if (!active) status.textContent = message;
+          refreshUI(read(), active ? null : message);
         }
       });
       refreshUI(read());

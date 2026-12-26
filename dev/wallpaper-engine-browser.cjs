@@ -119,10 +119,13 @@ async function run(browser, dir) {
   });
   await settings.getByRole('tab', {name:'壁纸'}).click();
   const block = settings.locator('.liuli-we');
+  const pane = settings.getByRole('tabpanel', {name:'壁纸'});
+  const current = pane.getByRole('region', {name:'当前壁纸'});
   const detect = block.getByRole('button', {name:'检测小红车'});
   const action = block.locator('.liuli-btn--primary');
-  const screen = block.getByLabel('小红车显示器');
-  const sourceMenu = block.getByLabel('小红车壁纸来源');
+  const screen = block.getByRole('radiogroup', {name:'小红车显示器'});
+  const sourceMenu = block.getByRole('radiogroup', {name:'小红车壁纸来源'});
+  const choice = name => sourceMenu.getByRole('radio', {name,exact:true});
   const interval = block.getByRole('spinbutton');
   const auto = block.getByRole('checkbox');
   const status = text => block.getByRole('status').filter({hasText:text}).waitFor();
@@ -134,14 +137,28 @@ async function run(browser, dir) {
     localStorage.setItem(key, JSON.stringify(cfg));
   }, prefs);
   assert.equal(requests.length, 0, 'No scan or transfer before opting in');
+  assert(await current.getByText('尚未设置壁纸').isVisible());
+  assert(!(await settings.locator('.liuli-remote-wp').evaluate(el => el.open)));
   await detect.click();
   await status('播放列表 3 项');
-  assert.equal(await screen.locator('option').count(), 2);
+  assert.equal(await screen.getByRole('radio').count(), 2);
+  assert.equal(await choice('当前桌面').getAttribute('aria-checked'), 'true');
+  await choice('当前桌面').press('ArrowRight');
+  assert.equal(await choice('播放列表').getAttribute('aria-checked'),'true');
+  await choice('播放列表').press('Home');
+  assert.equal(await choice('当前桌面').getAttribute('aria-checked'),'true');
+  await block.getByRole('button', {name:'增加间隔'}).click();
+  assert.equal(await interval.inputValue(), '5');
+  await block.getByRole('button', {name:'减少间隔'}).click();
+  assert.equal(await interval.inputValue(), '1');
+  assert(await block.getByRole('button', {name:'减少间隔'}).isDisabled());
   assert.equal(await auto.isChecked(), false);
-  for (const width of [390,560,840]) {
+  for (const width of [320,390,465,510,560,640,840,1024]) {
     await settings.setViewportSize({width, height:860});
-    assert(await block.evaluate(element => element.scrollWidth <= element.clientWidth + 1),
-      'Wallpaper Engine controls overflow at ' + width);
+    const overflow = await pane.evaluate(root => [root,...root.querySelectorAll(
+      '.liuli-wall-card,.liuli-we-modes,.liuli-we-modes button,.liuli-wall-heading,.liuli-wall-row,.liuli-wall-footer,.liuli-wall-controls'
+    )].filter(node => node.scrollWidth > node.clientWidth+1).map(node => node.className));
+    assert.deepEqual(overflow, [], 'Wallpaper controls overflow at ' + width + ': ' + overflow.join(','));
     if (process.argv[4]) {
       await fs.mkdir(process.argv[4], {recursive:true});
       await block.screenshot({path:path.join(process.argv[4], 'engine-' + width + '.png'),animations:'disabled'});
@@ -159,13 +176,14 @@ async function run(browser, dir) {
   assert(!JSON.stringify(await read(settings,prefs)).includes(dir));
   console.log('PASS opt-in detection, multiple displays, scene preview, fit and cross-window apply');
   sourceKind = 'movie';
-  await screen.selectOption('1');
+  await screen.getByRole('radio',{name:'显示器 2'}).click();
   await action.click();
   await status('已应用 · 视频');
   await status('本地配置');
   const movie = await read(settings,wallpaper);
   assert.equal(movie.kind,'video');
   assert(movie.videoId);
+  assert(await current.getByRole('button',{name:'裁剪壁纸'}).isDisabled());
   await main.locator('#liuli-video-wallpaper').waitFor({state:'attached'});
   assert(await main.locator('#liuli-video-wallpaper').evaluate(v => v.muted && v.loop));
   sourceKind = 'bad';
@@ -176,7 +194,7 @@ async function run(browser, dir) {
   assert.notEqual((await read(settings,wallpaper)).src,scene.src);
   await main.locator('#liuli-video-wallpaper').waitFor({state:'detached'});
   console.log('PASS real silent video import, IndexedDB playback and decoder fallback');
-  await sourceMenu.selectOption('playlist');
+  await choice('播放列表').click();
   sourceKind = 'empty';
   const last = await read(settings,wallpaper);
   await action.click();
@@ -199,20 +217,33 @@ async function run(browser, dir) {
   assert.equal(choices.length,count+1);
   assert.equal(choices.at(-1).previous,'blue');
   assert.equal(choices.at(-1).mode,'playlist');
-  await sourceMenu.selectOption('library');
+  await choice('本地壁纸库').click();
   await status('3 项可选');
   assert.equal(await screen.isVisible(),false);
   assert.equal(choices.at(-1).mode,'library');
-  await sourceMenu.selectOption('current');
+  await choice('当前桌面').click();
   await status('已应用');
   await expire();
   await status('壁纸未变化');
   console.log('PASS failure retains wallpaper, bounded intervals, one owner, no repeats and unchanged detection');
   const network=settings.locator('.liuli-remote-wp');
+  await network.locator('summary').click();
   await network.getByRole('textbox').fill('https://fixture.test/example');
   await network.getByRole('checkbox').check();
   await network.getByRole('status').filter({hasText:'已更换'}).waitFor();
   assert.equal((await read(settings,prefs)).auto,false);
+  const savedBeforeCancel = await read(settings,wallpaper);
+  sourceKind = 'hold';
+  await action.click();
+  for (let i=0; i<80 && !resume; i++) await sleep(25);
+  assert(resume);
+  assert(await block.getByRole('progressbar').isVisible());
+  await block.getByRole('button', {name:'取消读取'}).click();
+  resume();
+  resume = null;
+  await status('已取消');
+  assert.deepEqual(await read(settings,wallpaper),savedBeforeCancel);
+  await sleep(80);
   sourceKind = 'hold';
   await action.click();
   for (let i=0; i<80 && !resume; i++) await sleep(25);
@@ -226,6 +257,47 @@ async function run(browser, dir) {
   await sleep(100);
   assert.equal((await read(settings,wallpaper)).name,'local.png');
   assert.equal((await read(settings,prefs)).auto,false);
+  await current.getByRole('button',{name:'放大预览'}).click();
+  await settings.keyboard.press('Escape');
+  assert(await current.getByRole('button',{name:'放大预览'}).isVisible());
+  await current.getByRole('button',{name:'填充',exact:true}).click();
+  await current.getByRole('button',{name:'裁剪壁纸'}).click();
+  await settings.keyboard.press('Minus');
+  await settings.keyboard.press('ArrowRight');
+  await settings.keyboard.press('Enter');
+  const cropped = await read(settings,wallpaper);
+  assert(cropped.area && cropped.area.w > 0 && cropped.area.h < 1);
+  await current.getByRole('button',{name:'编辑选区'}).click();
+  await settings.keyboard.press('Minus');
+  await settings.keyboard.press('Escape');
+  assert.deepEqual((await read(settings,wallpaper)).area,cropped.area);
+  await current.getByRole('button',{name:'清除选区'}).click();
+  assert.equal((await read(settings,wallpaper)).area, null);
+  await current.getByRole('button',{name:'移除壁纸'}).click();
+  assert.equal(await read(settings,wallpaper),null);
+  assert(await current.getByText('尚未设置壁纸').isVisible());
+  const longName = '用户自定义尺寸的壁纸'.repeat(12) + '.png';
+  const drop = await current.locator('.liuli-wall-picture').evaluate((node, [base64,name]) => {
+    const files = new DataTransfer();
+    files.items.add(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))],name,{type:'image/png'}));
+    const send = type => node.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:files}));
+    send('dragover');
+    const hovering = node.classList.contains('is-dropping');
+    send('drop');
+    return [hovering,node.classList.contains('is-dropping')];
+  }, [data.blue,longName]);
+  assert.deepEqual(drop,[true,false]);
+  await settings.waitForFunction(([k,name]) => JSON.parse(localStorage.getItem(k)||'{}').name === name,[wallpaper,longName]);
+  for (const width of [320,385,485,550,720]) {
+    await settings.setViewportSize({width,height:820});
+    const metrics = await current.evaluate(node => {
+      const name = node.querySelector('.liuli-wp-filename');
+      return [node.scrollWidth <= node.clientWidth + 1,name.scrollWidth > name.clientWidth,
+        getComputedStyle(name).textOverflow,node.querySelectorAll('.liuli-wp-fit [aria-pressed=true]').length];
+    });
+    assert.deepEqual(metrics,[true,true,'ellipsis',1], 'Long filenames must not push controls offscreen at ' + width);
+  }
+  console.log('PASS responsive controls, cancellation, preview, keyboard crop, restore and removal');
   assert.equal(await second.evaluate(() => !!window.LiuliWallpaperEngine),true);
   assert.deepEqual(errors,[]);
   console.log('PASS URL source / Wallpaper Engine mutual exclusion and late-reply cancellation');

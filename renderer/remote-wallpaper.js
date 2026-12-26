@@ -157,24 +157,31 @@
     }
 
     function mount(parent) {
-      const block = document.createElement('div');
-      block.className = 'liuli-wp-block liuli-remote-wp';
-      block.innerHTML = '<div class="liuli-wp-title">网络壁纸</div>' +
-        '<div class="liuli-wp-actions">' +
-          '<input type="url" inputmode="url" maxlength="2048" autocomplete="off" spellcheck="false" ' +
-            'aria-label="网络壁纸接口地址" placeholder="https://…">' +
-          '<button type="button" class="liuli-btn liuli-btn--primary">立即更换</button>' +
-          '<button type="button" class="liuli-btn liuli-btn--ghost">清除地址</button></div>' +
-        '<div class="liuli-wp-actions"><label><input type="checkbox">自动更换</label>' +
-          '<label>间隔 <input type="number" aria-label="自动更换间隔（分钟）" min="1" max="10080" step="1"> 分钟</label></div>' +
-        '<div class="liuli-wp-note">支持公网 HTTPS 图片、重定向或含 url / data.url 的 JSON。图片上限 8 MB。' +
-          '地址保存在本机，请勿填写密钥。选择本地图片或视频会停止自动更换。</div>' +
-        '<div class="liuli-remote-status" role="status" aria-live="polite"></div>';
+      const ui = window.LiuliWallpaperUI;
+      const block = document.createElement('details');
+      block.className = 'liuli-remote-wp liuli-wall-card';
+      block.open = read()?.auto === true;
+      block.innerHTML =
+        '<summary class="liuli-wall-heading"><span class="liuli-wall-mark">' + ui.icon('globe', 21) + '</span>' +
+        '<span class="liuli-network-title">网络壁纸</span><span class="liuli-network-summary">自定义 HTTPS 接口</span>' +
+        ui.icon('down', 17) + '</summary>' +
+        '<div class="liuli-remote-body">' +
+          '<div class="liuli-remote-address"><input type="url" inputmode="url" maxlength="2048" autocomplete="off" spellcheck="false" ' +
+            'aria-label="网络壁纸接口地址" placeholder="输入 HTTPS 图片接口地址">' +
+            '<button type="button" aria-label="清除地址" title="清除地址">' + ui.icon('close') + '</button></div>' +
+          '<div class="liuli-network-note">支持直图、跳转和含 url 或 data.url 的 JSON。上限 8 MiB，地址保存在本机，请勿填写密钥。</div>' +
+          '<div class="liuli-wall-row"><div class="liuli-wall-row-label">' + ui.icon('clock', 17) + '<span>自动更换</span></div>' +
+            '<div class="liuli-wall-timing">' + ui.intervalMarkup('自动更换间隔（分钟）') + ui.switchMarkup('自动更换网络壁纸') + '</div></div>' +
+          '<div class="liuli-wall-footer"><div class="liuli-remote-status" role="status" aria-live="polite"></div>' +
+            '<button type="button" class="liuli-btn liuli-btn--primary">立即更换</button></div></div>';
       parent.appendChild(block);
       const field = block.querySelector('[type="url"]');
       const minutes = block.querySelector('[type="number"]');
       const automatic = block.querySelector('[type="checkbox"]');
-      const [fetchButton, clear] = block.querySelectorAll('button');
+      const fetchButton = block.querySelector('.liuli-btn--primary');
+      const clear = block.querySelector('.liuli-remote-address button');
+      const summary = block.querySelector('.liuli-network-summary');
+      const refreshSteps = ui.bindStepper(block);
       const status = block.querySelector('[role="status"]');
       let dirty = false;
 
@@ -182,10 +189,15 @@
         if (!dirty) field.value = cfg?.url || '';
         if (document.activeElement !== minutes) minutes.value = cfg?.minutes || DEFAULT_MINUTES;
         automatic.checked = !!cfg?.auto;
+        block.dataset.automatic = String(automatic.checked);
+        summary.textContent = automatic.checked ? '每 ' + cfg.minutes + ' 分钟更换' : '自定义 HTTPS 接口';
         minutes.disabled = !!active;
+        refreshSteps();
         fetchButton.disabled = !!active;
-        fetchButton.textContent = active ? '获取中…' : '立即更换';
+        ui.button(fetchButton, active ? 'sync' : 'next', active ? '获取中…' : '立即更换');
+        fetchButton.setAttribute('aria-busy', String(!!active));
         const error = errors[cfg?.status];
+        status.dataset.tone = message || error ? 'error' : 'normal';
         const last = cfg?.status === 'ok' ? '已更换 · ' : '';
         status.textContent = message || (active ? '正在获取图片…' : error ? error + '，已保留当前壁纸' :
           last + (cfg?.auto ? '每 ' + cfg.minutes + ' 分钟更换' : '自动更换已关闭'));
@@ -198,6 +210,7 @@
           if (url.protocol !== 'https:' || url.port || url.username || url.password ||
               url.href.length > 2048) throw new Error();
         } catch (_) {
+          status.dataset.tone = 'error';
           status.textContent = errors.address;
           automatic.checked = !!read()?.auto;
           field.focus();
@@ -205,6 +218,7 @@
         }
         const interval = minutes.valueAsNumber;
         if (!validMinutes(interval)) {
+          status.dataset.tone = 'error';
           status.textContent = '请输入 1 到 10080 之间的整数分钟';
           automatic.checked = !!read()?.auto;
           minutes.focus();
@@ -223,6 +237,7 @@
       minutes.addEventListener('change', () => {
         const cfg = read();
         if (!validMinutes(minutes.valueAsNumber)) {
+          status.dataset.tone = 'error';
           status.textContent = '请输入 1 到 10080 之间的整数分钟';
           return;
         }

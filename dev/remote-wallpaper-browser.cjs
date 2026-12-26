@@ -73,6 +73,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     });
     await settings.getByRole('tab', { name: '壁纸' }).click();
     const panel = settings.locator('.liuli-remote-wp');
+    await panel.locator('summary').click();
     const url = panel.getByRole('textbox');
     const interval = panel.getByRole('spinbutton');
     const toggle = panel.getByRole('checkbox');

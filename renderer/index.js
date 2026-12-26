@@ -34,6 +34,7 @@
     'typography.css',
     'panel.css',
     'settings-page.css',
+    'wallpaper-ui.css',
     'details.css',
     'no-dividers.css',
     'input-bar.css',
@@ -5393,7 +5394,11 @@
       const v = JSON.parse(localStorage.getItem(LL_MAIN_VP_KEY) || 'null');
       if (v && v.w > 0 && v.h > 0) return v.w / v.h;
     } catch (e) {}
-    return window.innerWidth / window.innerHeight;
+    // Without a measured chat window, the settings window is often a
+    // portrait strip. Use the screen as the initial landscape reference.
+    const display = window.screen;
+    return display?.availWidth > display?.availHeight && display.availHeight > 0
+      ? display.availWidth / display.availHeight : 16 / 10;
   }
   (function publishMainViewport() {
     let frame = 0;
@@ -5419,13 +5424,25 @@
     publish();
   })();
   function buildWallpaperControls(host) {
-    const block = document.createElement('div');
-    block.className = 'liuli-wp-block';
+    const ui = window.LiuliWallpaperUI;
+    host.classList.add('liuli-wallpapers');
+    const block = document.createElement('section');
+    block.className = 'liuli-wall-card liuli-wall-current';
+    block.setAttribute('aria-label', '当前壁纸');
     host.appendChild(block);
-    const title = document.createElement('div');
-    title.className = 'liuli-wp-title';
-    title.textContent = '壁纸设置';
-    block.appendChild(title);
+    const picture = document.createElement('div');
+    picture.className = 'liuli-wall-picture';
+    picture.innerHTML = ui.landscape();
+    const expand = llBtn('', 'ghost');
+    expand.classList.add('liuli-wall-expand');
+    picture.appendChild(expand);
+    const controls = document.createElement('div');
+    controls.className = 'liuli-wall-controls';
+    const eyebrow = document.createElement('div');
+    eyebrow.className = 'liuli-wall-kind';
+    const subtitle = document.createElement('div');
+    subtitle.className = 'liuli-wall-subtitle';
+    block.append(picture, controls);
     const row = document.createElement('div');
     row.className = 'liuli-wp-actions';
     const pick = document.createElement('input');
@@ -5433,12 +5450,21 @@
     pick.accept = 'image/*,video/mp4,video/webm,.mp4,.webm';
     pick.style.display = 'none';
     const chooseBtn = llBtn('选择图片或视频', 'primary');
+    chooseBtn.classList.add('liuli-wall-import');
+    chooseBtn.setAttribute('aria-label', '选择图片或视频');
+    function restoreChooseButton() {
+      chooseBtn.innerHTML = ui.icon('import') +
+        '<span class="liuli-wall-wide">选择图片或视频</span><span class="liuli-wall-narrow">选择文件</span>';
+    }
+    restoreChooseButton();
     chooseBtn.addEventListener('click', function () {
       pick.click();
     });
     const fileName = document.createElement('span');
     fileName.className = 'liuli-wp-filename';
     const removeBtn = llBtn('移除', 'ghost');
+    ui.button(removeBtn, 'remove', '移除壁纸', true);
+    removeBtn.classList.add('liuli-wall-remove');
     removeBtn.addEventListener('click', function () {
       engineWallpaper?.pause();
       remoteWallpaper?.pause();
@@ -5466,9 +5492,13 @@
       refreshWallpaperPreview();
       toast(ok ? '已恢复默认壁纸' : '移除壁纸失败：' + error);
     });
-    pick.addEventListener('change', function () {
-      const f = pick.files && pick.files[0];
-      if (!f) return;
+    function useFile(f) {
+      if (!f || chooseBtn.disabled) return;
+      if (!/^image\//i.test(f.type) && !/^video\/(mp4|webm)$/i.test(f.type) &&
+          !/\.(?:jpe?g|png|webp|gif|bmp|avif|mp4|webm)$/i.test(f.name)) {
+        toast('请选择图片、MP4 或 WebM 视频');
+        return;
+      }
       engineWallpaper?.pause();
       remoteWallpaper?.pause();
       auditWallpaper('pick', {
@@ -5480,7 +5510,9 @@
         maxW: 2560
       });
       chooseBtn.disabled = true;
+      removeBtn.disabled = true;
       chooseBtn.textContent = '读取中…';
+      const revision = llWallpaperRev();
       const videoFile = /^video\//i.test(f.type) || /\.(mp4|webm)$/i.test(f.name);
       const previousVideo = loadWallpaperState().videoId;
       const reading = videoFile
@@ -5491,6 +5523,10 @@
         : readImageFile(f, 2560);
       reading
         .then(function (r) {
+          if (llWallpaperRev() !== revision) {
+            if (r.videoId) discardImportedVideo(r.videoId);
+            return;
+          }
           rememberImage(r.dataUrl, { ratio: r.ratio });
           const prev = loadWallpaperState();
           const saved = llApplyWallpaper({
@@ -5525,15 +5561,32 @@
         })
         .finally(function () {
           chooseBtn.disabled = false;
-          chooseBtn.textContent = '选择图片或视频';
+          removeBtn.disabled = !loadWallpaperState().src;
+          restoreChooseButton();
           pick.value = '';
         });
+    }
+    pick.addEventListener('change', () => useFile(pick.files?.[0]));
+    picture.addEventListener('dragover', event => {
+      if (!event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer.dropEffect = selectMode || chooseBtn.disabled ? 'none' : 'copy';
+      picture.classList.toggle('is-dropping', !selectMode && !chooseBtn.disabled);
     });
-    row.appendChild(chooseBtn);
-    row.appendChild(removeBtn);
-    row.appendChild(fileName);
-    row.appendChild(pick);
-    block.appendChild(row);
+    picture.addEventListener('dragleave', event => {
+      if (!picture.contains(event.relatedTarget)) picture.classList.remove('is-dropping');
+    });
+    picture.addEventListener('drop', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      picture.classList.remove('is-dropping');
+      if (selectMode || chooseBtn.disabled) return;
+      if (event.dataTransfer?.files.length === 1) useFile(event.dataTransfer.files[0]);
+      else toast('请一次拖入一个图片或视频文件');
+    });
+    controls.append(eyebrow, fileName, subtitle, row);
+    row.append(chooseBtn, pick);
     engineWallpaper?.mount(host);
     remoteWallpaper?.mount(host);
     const advice = document.createElement('div');
@@ -5546,19 +5599,19 @@
     llModeAdviceRefresh();
     const fitRow = document.createElement('div');
     fitRow.className = 'liuli-wp-fit';
-    const fitLabel = document.createElement('span');
-    fitLabel.textContent = '适应模式';
     const fitSeg = document.createElement('div');
     fitSeg.className = 'liuli-seg';
-    fitRow.appendChild(fitLabel);
+    fitSeg.setAttribute('role', 'group');
+    fitSeg.setAttribute('aria-label', '壁纸适应模式');
     fitRow.appendChild(fitSeg);
-    block.appendChild(fitRow);
+    controls.appendChild(fitRow);
     const fitBtns = {};
     LL_WP_FITS.forEach(function (p) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'liuli-seg__item';
-      b.textContent = p[1];
+      ui.button(b, p[0], p[1].split('（')[0]);
+      b.title = p[1];
       b.addEventListener('click', function () {
         const st = loadWallpaperState();
         st.fit = p[0];
@@ -5573,15 +5626,40 @@
     previewHost.className = 'liuli-wp-preview-host';
     const note = document.createElement('div');
     note.className = 'liuli-wp-note';
-    note.textContent = '选区仅 Cover 模式生效';
-    block.appendChild(previewActions);
-    block.appendChild(previewHost);
+    note.textContent = '拖动或用方向键移动选区，拖动四角或按 + / − 缩放。';
+    row.append(previewActions, removeBtn);
+    picture.appendChild(previewHost);
     block.appendChild(note);
     let selectMode = false;
+    let expanded = false;
+    let editingSource = null;
     let selBox = null;
     let drag = null;
     let stage = null;
+    let thumbObserver = null;
     const winRatio = llMainViewportRatio;
+    picture.addEventListener('click', event => {
+      if (!selectMode && !chooseBtn.disabled && !expand.contains(event.target)) expand.click();
+    });
+    expand.addEventListener('click', () => {
+      if (!loadWallpaperState().src) return pick.click();
+      expanded = !expanded;
+      render();
+    });
+    function cancelCrop() {
+      selectMode = false;
+      editingSource = selBox = drag = null;
+      render();
+      previewActions.querySelector('button')?.focus({ preventScroll: true });
+    }
+    block.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || (!selectMode && !expanded)) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (selectMode) cancelCrop();
+      else { expanded = false; render(); }
+      expand.focus({ preventScroll: true });
+    });
     const clamp = function (v, a, b) {
       return Math.min(b, Math.max(a, v));
     };
@@ -5668,15 +5746,38 @@
     function render() {
       const st = loadWallpaperState();
       const fit = st.fit || 'cover';
+      if (!st.src) expanded = false;
+      if (selectMode && (editingSource !== st.src || fit !== 'cover' || st.kind === 'video')) {
+        selectMode = false;
+        editingSource = selBox = drag = null;
+      }
+      block.classList.toggle('is-empty', !st.src);
+      block.classList.toggle('is-editing', selectMode);
+      block.classList.toggle('is-expanded', expanded || selectMode);
+      eyebrow.innerHTML = ui.icon(st.kind === 'video' ? 'video' : 'wallpaper', 15);
+      eyebrow.append('当前壁纸' + (st.kind === 'video' ? ' · 视频' : ''));
+      fileName.textContent = st.src ? st.name || '自定义壁纸' : '尚未设置壁纸';
+      fileName.title = fileName.textContent;
+      subtitle.textContent = st.src ? '' : '拖入图片或视频，或从小红车同步。';
+      subtitle.hidden = !!st.src;
+      fitRow.hidden = !st.src || selectMode;
+      removeBtn.hidden = !st.src || selectMode;
+      chooseBtn.hidden = selectMode;
+      expand.hidden = selectMode;
+      expand.setAttribute('aria-expanded', String(expanded));
+      ui.button(expand, !st.src ? 'plus' : expanded ? 'close' : 'expand',
+        !st.src ? '从本地选择壁纸' : expanded ? '收起预览' : '放大预览', true);
       Object.keys(fitBtns).forEach(function (k) {
         fitBtns[k].classList.toggle('is-active', k === fit);
+        fitBtns[k].setAttribute('aria-pressed', String(k === fit));
       });
-      removeBtn.disabled = !st.src;
-      fileName.textContent = st.name || '';
+      removeBtn.disabled = !st.src || chooseBtn.disabled;
       previewActions.innerHTML = '';
       previewHost.innerHTML = '';
+      thumbObserver?.disconnect();
+      thumbObserver = null;
       stage = null;
-      note.style.display = st.src && fit !== 'cover' ? '' : 'none';
+      note.hidden = !selectMode;
       if (!st.src) {
         previewHost.style.display = 'none';
         previewActions.style.display = 'none';
@@ -5691,42 +5792,49 @@
         });
       }
       const wr = winRatio();
-      const width = 'min(100%, calc(220px * ' + wr + '))';
+      const width = 'min(100%, calc(360px * ' + (selectMode && ir ? ir : wr) + '))';
       const cr = cropRatioOf(ir);
       if (selectMode) {
-        const reselect = llBtn('重新选择', 'ghost');
+        const reselect = llBtn('', 'ghost');
+        ui.button(reselect, 'reset', '重置');
         reselect.addEventListener('click', function () {
           selBox = windowArea(ir);
           paintSelection();
         });
         const done = llBtn('完成选区', 'primary');
+        ui.button(done, 'check', '完成');
+        const cancel = llBtn('取消', 'ghost');
+        cancel.addEventListener('click', cancelCrop);
         done.addEventListener('click', function () {
           if (selBox && selBox.w > 0.04 && selBox.h > 0.04) {
             const cur = loadWallpaperState();
             cur.area = normalizeAreaToRatio(selBox, cr);
             llApplyWallpaper(cur);
           }
-          selectMode = false;
-          selBox = null;
-          render();
+          cancelCrop();
         });
-        previewActions.appendChild(reselect);
-        previewActions.appendChild(done);
+        previewActions.append(reselect, cancel, done);
       } else {
-        const edit = llBtn(st.area ? '编辑选区' : '重新选择', 'ghost');
+        const edit = llBtn('', 'ghost');
+        ui.button(edit, 'crop', st.area ? '编辑选区' : '裁剪壁纸', true);
         edit.disabled = st.kind === 'video' || fit !== 'cover' || !ir;
+        if (edit.disabled) edit.title = st.kind === 'video' ? '视频不支持裁剪' : '填充模式下可裁剪图片';
         edit.addEventListener('click', function () {
           const saved =
             st.area && st.area.w > 0.04 && st.area.h > 0.04
               ? normalizeAreaToRatio(st.area, cr)
               : null;
           selBox = saved || windowArea(ir);
+          editingSource = st.src;
           selectMode = true;
           render();
+          stage?.focus({ preventScroll: true });
+          block.scrollIntoView({ block: 'nearest' });
         });
         previewActions.appendChild(edit);
-        if (st.area) {
-          const clear = llBtn('清除选区', 'ghost');
+        if (st.area && fit === 'cover') {
+          const clear = llBtn('', 'ghost');
+          ui.button(clear, 'reset', '清除选区', true);
           clear.addEventListener('click', function () {
             const cur = loadWallpaperState();
             cur.area = null;
@@ -5741,6 +5849,32 @@
       if (selectMode && ir) {
         stage = document.createElement('div');
         stage.className = 'liuli-wp-context is-selecting';
+        stage.tabIndex = 0;
+        stage.setAttribute('aria-label', '裁剪壁纸。方向键移动，按加减号缩放，回车保存，Esc 取消');
+        stage.addEventListener('keydown', event => {
+          if (!selBox) return;
+          const key = event.key;
+          if (key === 'Enter') {
+            event.preventDefault();
+            previewActions.querySelector('.liuli-btn--primary')?.click();
+            return;
+          }
+          const step = event.shiftKey ? .05 : .01;
+          if (key === 'ArrowLeft' || key === 'ArrowRight')
+            selBox.x = clamp(selBox.x + (key === 'ArrowLeft' ? -step : step), 0, 1 - selBox.w);
+          else if (key === 'ArrowUp' || key === 'ArrowDown')
+            selBox.y = clamp(selBox.y + (key === 'ArrowUp' ? -step : step), 0, 1 - selBox.h);
+          else if (['=', '+', '-', '_'].includes(key)) {
+            const max = windowArea(ir);
+            const factor = key === '-' || key === '_' ? .9 : 1 / .9;
+            const w = clamp(selBox.w * factor, Math.min(max.w, .05 * Math.max(1, cr)), max.w);
+            const h = w / cr;
+            selBox = { x: clamp(selBox.x + (selBox.w - w) / 2, 0, 1 - w),
+              y: clamp(selBox.y + (selBox.h - h) / 2, 0, 1 - h), w, h };
+          } else return;
+          event.preventDefault();
+          paintSelection();
+        });
         stage.style.width = width;
         stage.style.aspectRatio = String(ir);
         stage.appendChild(full);
@@ -5832,14 +5966,6 @@
         };
         stage.addEventListener('pointerup', up);
         stage.addEventListener('pointercancel', up);
-      } else if (st.area && fit === 'cover' && ir) {
-        stage = document.createElement('div');
-        stage.className = 'liuli-wp-context';
-        stage.style.width = width;
-        stage.style.aspectRatio = String(ir);
-        stage.appendChild(full);
-        stage.appendChild(cropBoxEl(normalizeAreaToRatio(st.area, cr), false));
-        previewHost.appendChild(stage);
       } else {
         stage = document.createElement('div');
         stage.className = 'liuli-wp-stage2';
@@ -5847,10 +5973,22 @@
         stage.style.aspectRatio = String(wr);
         const fx = document.createElement('div');
         fx.className = 'liuli-wp-effect';
-        const g = bgGeometry(st.area, ir, wr, fit);
         fx.style.backgroundImage = 'url("' + st.src + '")';
-        fx.style.backgroundSize = g.size;
-        fx.style.backgroundPosition = g.position;
+        const paint = ratio => {
+          const g = bgGeometry(st.area, ir, ratio, fit);
+          fx.style.backgroundSize = g.size;
+          fx.style.backgroundPosition = g.position;
+        };
+        paint(wr);
+        // Cropped backgrounds have two explicit dimensions. Recompute them
+        // for the thumbnail's own aspect ratio to avoid stretching the crop.
+        if (!expanded && fit === 'cover' && st.area && typeof ResizeObserver === 'function') {
+          thumbObserver = new ResizeObserver(([entry]) => {
+            const { width, height } = entry.contentRect;
+            if (width && height) paint(width / height);
+          });
+          thumbObserver.observe(stage);
+        }
         stage.appendChild(fx);
         previewHost.appendChild(stage);
       }
@@ -6359,9 +6497,6 @@
   const LL_SECTION_INFO = {
     '主题': ['明暗模式与跟随系统', true],
     '材质': ['透明度、模糊、泛光与阴影', true],
-    '壁纸设置': ['图片、视频与显示方式', true],
-    'Wallpaper Engine': ['同步小红车，或从播放列表和本地库随机更换', true],
-    '网络壁纸': ['从 HTTPS 接口获取图片并定时更换', true],
     '颜色角色': ['强调色、气泡与文字配色', true],
     '颜色来源': ['从壁纸取色或选择自定义颜色', true],
     '聊天消息': ['气泡样式、头像与图片昵称', true],
@@ -6407,6 +6542,9 @@
     });
   }
   function llOrganizePage(page, key) {
+    // The wallpaper page owns its preview and source controls. Do not wrap
+    // them a second time in generic collapsible settings rows.
+    if (key === 'wallpaper') return;
     const state = new Map();
     llGroupSections(page, state);
     for (const block of page.querySelectorAll(':scope > .liuli-wp-block')) {
@@ -6480,6 +6618,7 @@
       b.type = 'button';
       b.className = 'liuli-seg__item';
       b.textContent = t.label;
+      if (window.LiuliWallpaperUI) b.insertAdjacentHTML('afterbegin', window.LiuliWallpaperUI.icon(t.key));
       b.dataset.tab = t.key;
       b.id = tabId + '-' + t.key;
       b.setAttribute('aria-controls', b.id + '-page');
@@ -6954,6 +7093,7 @@
         FILES.map(async file => {
           if (file === 'settings-page.css' && !hash.startsWith('#/setting')) return '';
           if (file === 'panel.css' && !hash.startsWith('#/setting')) return '';
+          if (file === 'wallpaper-ui.css' && !hash.startsWith('#/setting')) return '';
           try {
             return await loadText(file);
           } catch (e) {
@@ -6969,8 +7109,8 @@
       const syncRouteSheets = async () => {
         const settings = document.body.dataset.liuliScope === 'setting';
         if (settings === withSettings) return;
-        const files = ['panel.css', 'settings-page.css'];
-        const extra = settings ? await Promise.all(files.map(file => loadText(file))) : ['', ''];
+        const files = ['panel.css', 'settings-page.css', 'wallpaper-ui.css'];
+        const extra = settings ? await Promise.all(files.map(file => loadText(file))) : files.map(() => '');
         if (settings !== (document.body.dataset.liuliScope === 'setting') || withSettings === settings) return;
         files.forEach((file, i) => { chunks[FILES.indexOf(file)] = extra[i]; });
         withSettings = settings;
@@ -7051,11 +7191,11 @@
     if ((location.hash || '').startsWith('#/setting') || document.getElementById('liuli-panel-style')) {
       return Promise.resolve();
     }
-    return (panelCssPromise ??= loadText('panel.css').then(text => {
+    return (panelCssPromise ??= Promise.all([loadText('panel.css'), loadText('wallpaper-ui.css')]).then(sheets => {
       if (!document.getElementById('liuli-panel-style')) {
         const el = document.createElement('style');
         el.id = 'liuli-panel-style';
-        el.textContent = text;
+        el.textContent = sheets.join('\n');
         (document.head || document.documentElement).appendChild(el);
       }
     }).catch(err => {
