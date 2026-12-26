@@ -388,11 +388,15 @@ body[data-liuli-nav-pin][data-liuli-scope='main'][data-liuli-wide]
   -webkit-backdrop-filter: var(--ll-material-blur) !important;
 }
 
-/* 会话列表跟着右移：layout.css:315 把 margin-left 压成 0（导航原本浮在它上面），
- * 固定后要退回「导航卡 + 8px + 会话列表卡」的排版，宽度同步让出这 8px。 */
+/* 会话列表与联系人列表跟着右移：固定后要退回「导航卡 + 8px + 列表卡」的排版，
+ * 宽度同步让出这 8px，保持 border-box，不改变左列右缘和右侧资料区位置。 */
 body[data-liuli-nav-pin][data-liuli-scope='main'][data-liuli-wide]
   .two-col-layout__aside
-  > .recent-contact:not(#ll) {
+  > .recent-contact:not(#ll),
+body[data-liuli-nav-pin][data-liuli-scope='main'][data-liuli-wide]
+  .contact-layout
+  .contact-layout__left-area
+  > .contact:not(#ll) {
   margin-left: var(--ll-dock-gap) !important;
   width: calc(100% - var(--ll-dock-gap)) !important;
 }

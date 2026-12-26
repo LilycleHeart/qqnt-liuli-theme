@@ -4349,7 +4349,7 @@
         y: -1
       };
     function navPinned() {
-      return document.body.dataset.liuliNavPin === '1';
+      return document.body.hasAttribute('data-liuli-nav-pin');
     }
     function dropNav() {
       if (timers.nav) {
