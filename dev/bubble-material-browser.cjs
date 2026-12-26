@@ -27,7 +27,7 @@ const content = {
   voice: '<div class="ptt-message__inner"><div class="ptt-element"><span class="ptt-element__duration"><span>9″</span></span></div></div>',
   file: '<div class="file-element"><div class="file-name">document.txt</div><div class="file-size">24 KB</div></div>',
   ark: '<div class="ark-view-message"><span class="text-normal">Ark card</span></div>',
-  forward: '<div class="forward-msg"><div class="title">Forwarded</div><div class="count">2 messages</div></div>',
+  forward: '<div class="forward-msg"><div class="fwd-title text-ellipsis">Forwarded</div><div class="count">2 messages</div></div>',
   image: '<div class="message-content"><div class="pic-element"></div></div>',
   skin: '<div class="personalization-bubble"></div><div class="message-content"><span class="text-element">Skin text</span></div>'
 };
@@ -38,7 +38,7 @@ function fixture(mode) {
     const bubble = kind === 'forward' ? markup : `<div class="msg-content-container container--${direction} ${extra}">${markup}</div>`;
     rows.push(`<div class="message-container message-container--${direction}" data-liuli-g="single" data-sample="${direction}-${kind}"><div class="message-content__wrapper">${bubble}</div></div>`);
   }
-  return `<!doctype html><style>${native}\n${css}\nbody{margin:0!important;padding:16px!important;background:#d2c9b3!important;font:14px sans-serif!important}#samples{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}</style><body data-liuli-scope="main" data-liuli-chat-style="${mode}" data-liuli-avatar-position="bottom"><div id="samples">${rows.join('')}</div></body>`;
+  return `<!doctype html><style>${native}\n${css}\nbody{margin:0!important;padding:16px!important;background:#d2c9b3!important;font:14px sans-serif!important}#samples{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}</style><body data-liuli-scope="main" data-liuli-chat-style="${mode}" data-liuli-avatar-position="bottom"><div id="samples" class="chat-msg-area">${rows.join('')}</div></body>`;
 }
 const measure = () => Object.fromEntries([...document.querySelectorAll('[data-sample]')].map(row => {
   const bubble = row.querySelector('.msg-content-container,.message-content__wrapper>.forward-msg');
@@ -46,7 +46,7 @@ const measure = () => Object.fromEntries([...document.querySelectorAll('[data-sa
   const color = selector => { const node = bubble.querySelector(selector); return node ? getComputedStyle(node).color : null; };
   const linkCard = bubble.querySelector('.link-info__content');
   return [row.dataset.sample, { material: { background:css.backgroundColor, image:css.backgroundImage, blur:css.backdropFilter, shadow:css.boxShadow, border:css.borderColor, borderWidth:css.borderWidth, foreground:css.color,
-    text:color('.text-normal,.text-element'), link:color('.text-link,.text--link'), voice:color('.ptt-element'), file:color('.file-name'), secondary:color('.file-size,.count'), cardTitle:color('.title,.link-info__title'), cardDescription:color('.link-info__desc'), linkCardBackground:linkCard ? getComputedStyle(linkCard).backgroundColor : null },
+    text:color('.text-normal,.text-element'), link:color('.text-link,.text--link'), voice:color('.ptt-element'), file:color('.file-name'), secondary:color('.file-size,.count'), cardTitle:color('.fwd-title,.link-info__title'), cardDescription:color('.link-info__desc'), linkCardBackground:linkCard ? getComputedStyle(linkCard).backgroundColor : null },
     shape:{radius:css.borderRadius,padding:css.padding,tail:getComputedStyle(bubble,'::before').clipPath} }];
 }));
 (async () => {

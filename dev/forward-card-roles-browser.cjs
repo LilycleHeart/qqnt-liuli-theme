@@ -100,7 +100,9 @@ function measure() {
         }
         assert.notEqual(values.controls.ordinaryNames[0], 'none', 'Ordinary sender metadata was hidden');
         assert.notEqual(values.controls.pictureName, 'none', 'Picture sender metadata was hidden');
-        assert.equal(values.controls.picture.background, 'rgba(0, 0, 0, 0)', 'Picture surface changed');
+        // Ordinary pictures keep the sender material. Only the media frame is shadowless.
+        assert.equal(values.controls.picture.background, values.references.others.background, 'Picture sender material changed');
+        assert.equal(values.controls.picture.shadow, 'none', 'Picture frame acquired a second shadow');
         await page.locator('section[data-card]').first().locator('.forward-msg').click();
         assert.equal(await page.evaluate(() => window.nativeCardClicks), 1, 'Native card click no longer reaches handler');
         report.cases.push({ mode, dark, roleSet, values, passed: true });

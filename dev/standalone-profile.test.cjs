@@ -41,13 +41,25 @@ test('只传颜色/材质白名单，拒绝URL与变量引用', () => {
   for (const selector of PROFILE_CSS.split('}').filter(value => value.trim()).map(value => value.split('{')[0].trim())) assert(selector.startsWith('.standalone-mini-profile-container[data-liuli-standalone-profile="1"]'));
 });
 
-test('load.js eligible 保持跳过 about:blank，独立通道单独挂接', () => {
+test('load.js 按窗口路由识别主题范围，跳过空白池窗、登录、截图、通话及托盘', () => {
   const load = fs.readFileSync(path.join(__dirname, '../load.js'), 'utf8');
   const fn = load.slice(load.indexOf('function eligible('), load.indexOf('\nfunction initDiagnostics'));
   const eligible = new Function(fn + '; return eligible;')();
-  assert.equal(eligible('about:blank'), false);
-  assert.equal(eligible('app://./renderer/index.html#/av'), false);
-  assert.equal(eligible('app://./renderer/index.html#/main'), true);
+  const base = 'app://./renderer/index.html';
+  for (const route of ['#/main/message', '#/setting/settings/about', '#/chat', '#/group-profile']) {
+    assert.equal(eligible(base + route), true, route);
+  }
+  // A pooled document may later become a real chat without changing its query.
+  assert.equal(eligible(base + '?chatPoolWin=1#/blank'), false);
+  assert.equal(eligible(base + '?chatPoolWin=1#/chat'), true);
+  for (const route of ['', '#/blank', '#/av', '#/av/call', '#/screenshareclosewindow',
+    '#/screenselector', '#/tray-menu']) {
+    assert.equal(eligible(base + route), false, route);
+  }
+  for (const url of ['about:blank', 'app://./renderer/screenshot.html#/main',
+    'app://./renderer/newLogin.html#/main', 'app://./renderer/hiddenWindow.html#/main']) {
+    assert.equal(eligible(url), false, url);
+  }
   assert(load.includes('profiles.attach(state)'));
   assert(load.includes('await profiles.themeReady(state)'));
 });
