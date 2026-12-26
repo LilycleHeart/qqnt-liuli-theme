@@ -208,8 +208,9 @@ async function exerciseLifecycle(browser, results, failures) {
       fixture.renderWallpaper(null);
       return result;
     }, imported.dataUrl);
-    assert.deepEqual(scopes, [[true, false], [true, false], [true, false], [true, true]],
-      'Only the main window should prepare a notification preview, including after a boot transition');
+    assert.deepEqual(scopes.slice(0, 2), [[true, false], [true, false]], 'Chat and settings keep the original image');
+    assert.deepEqual(scopes[2], [false, false], 'A blank pool window must neither paint nor prepare a wallpaper');
+    assert.deepEqual(scopes[3], [true, true], 'Returning to main must restore the image and prepare previews');
     for (const mode of ['hide only', 'queued resize', 'latest source', 'hidden clear', 'hidden excluded route',
       'hide while reading', 'webp null', 'webp throws', 'both fail', 'no toBlob']) {
       try {

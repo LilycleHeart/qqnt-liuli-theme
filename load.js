@@ -26,25 +26,27 @@ function eligible(url) {
   } catch {
     return false;
   }
-  if (parsed.protocol !== 'app:') return false;
-  if (!parsed.pathname.endsWith('/renderer/index.html')) return false;
-  const hash = parsed.hash;
-  if (hash === '' || hash === '#' || hash === '#/') return false;
-  // Deliberately inspects the raw hash: auxiliary windows carry percent-encoded
-  // JSON in their route, and decoding would let quoted message text trip the
-  // screen/share filter below. chatPoolWin=1 lives in the query, so it is not
-  // treated as a reason to skip.
-  const route = hash.slice(1).toLowerCase();
-  if (route.includes('screen') || route.includes('share')) return false;
-  if (/^\/(?:blank|tray-menu|av)(?:[/?]|$)/.test(route)) return false;
-  return true;
+  if (parsed.protocol !== 'app:' || parsed.host !== '.' ||
+      parsed.pathname !== '/renderer/index.html' || parsed.username || parsed.password) return false;
+  // Route parameters can contain arbitrary text, including the words "share"
+  // and "screen". The document and route path alone determine the UI type.
+  const route = parsed.hash.split(/[?&]/, 1)[0];
+  return /^#\/[^/]/.test(route) && !/^#\/(?:blank|tray-menu|av)(?:\/|$)/i.test(route) &&
+    !/screen|share/i.test(route);
+}
+
+function activePage(state, url = stateUrl(state)) {
+  if (!eligible(url)) return false;
+  if (!/[?&]chatPoolWin=1(?:[&#]|$)/i.test(url)) return true;
+  // A hidden pool window may already have a chat URL before QQ shows it.
+  return !state.window?.isDestroyed() && state.window?.isVisible() === true;
 }
 
 function initDiagnostics() {
   if (!diagnostics) {
     diagnostics = globalThis.__snowloraLiuliDiagnostics = require('./diagnostics.cjs')(root, () =>
       // Only themed documents take part in a diagnostic export, as before.
-      [...windows.values()].filter(state => state.applied).map(state => state.wc)
+      [...windows.values()].filter(state => state.applied && activePage(state)).map(state => state.wc)
     );
     require('./window-state.cjs')(diagnostics.log);
   }
@@ -61,10 +63,10 @@ function stateUrl(state) {
 
 function logSkip(state, url) {
   if (!diagnostics || !url) return;
-  state.skipped ??= new Set();
-  if (state.skipped.has(url)) return;
-  state.skipped.add(url);
-  diagnostics.log({ event: 'theme-skip', window: state.wc.id, url: url.slice(0, 240) });
+  const route = url.match(/#\/[\w-]+/)?.[0] || 'non-ui';
+  if (state.lastSkip === route) return;
+  state.lastSkip = route;
+  diagnostics.log({ event: 'theme-skip', window: state.wc.id, route });
 }
 
 function createMethods(state) {
@@ -94,7 +96,8 @@ async function onConsole(state, details) {
   const wc = state.wc;
   const message = details.message;
   if (!state.token || typeof message !== 'string' || !message.startsWith(state.token)) return;
-  if (wc.isDestroyed() || details.frame !== wc.mainFrame || message.length > 4 * 1024 * 1024)
+  if (wc.isDestroyed() || details.frame !== wc.mainFrame || message.length > 4 * 1024 * 1024 ||
+      !activePage(state))
     return;
   const token = state.token;
   const methods = (state.methods ??= createMethods(state));
@@ -112,7 +115,7 @@ async function onConsole(state, details) {
     error = cause.message;
     diagnostics.log({ method: request.method, error });
   }
-  if (request.id && !wc.isDestroyed() && state.token === token) {
+  if (request.id && !wc.isDestroyed() && state.token === token && activePage(state)) {
     await wc
       .executeJavaScript(
         `window.LiuliHost.reply(${request.id},${JSON.stringify(result ?? null)},${JSON.stringify(error ?? null)})`
@@ -125,10 +128,10 @@ async function apply(state, generation = state.generation) {
   const wc = state.wc;
   if (wc.isDestroyed() || generation !== state.generation) return false;
   const url = stateUrl(state);
-  if (!eligible(url)) return false;
+  if (!activePage(state, url)) return false;
   const { assets, wallpaper, source } = await loadResources(root);
   if (wc.isDestroyed() || wc.isLoadingMainFrame() || state.generation !== generation) return false;
-  if (state.applied || !eligible(stateUrl(state))) return false;
+  if (state.applied || !activePage(state)) return false;
   state.token = '[theme-host:' + randomUUID() + ']';
   const bootstrap = {
     token: state.token,
@@ -154,7 +157,12 @@ async function apply(state, generation = state.generation) {
     console.error('[theme]', error);
     return false;
   }
+  if (wc.isDestroyed() || generation !== state.generation || wc.isLoadingMainFrame()) return false;
   state.applied = true;
+  if (!activePage(state)) {
+    onRoute(state, null, stateUrl(state), true);
+    return false;
+  }
   await profiles.themeReady(state);
   diagnostics.log({ event: 'theme-ready', window: wc.id, url: url.slice(0, 120) });
   return true;
@@ -186,8 +194,9 @@ function onLoad(state) {
   // A fresh document: any previous injection is gone.
   const generation = ++state.generation;
   state.applied = false;
+  state.token = '';
   const url = stateUrl(state);
-  if (!eligible(url)) {
+  if (!activePage(state, url)) {
     logSkip(state, url);
     return;
   }
@@ -200,7 +209,7 @@ function onRoute(state, _event, url, isMainFrame) {
   if (!state.applied) {
     // The usual case for pre-created windows: attach saw "#/blank", and the
     // real route was entered without a reload.
-    if (eligible(target)) enqueue(state, state.generation);
+    if (activePage(state, target)) enqueue(state, state.generation);
     else logSkip(state, target);
     return;
   }
@@ -230,12 +239,12 @@ function attach(browserWindow) {
   }
   const state = {
     wc,
+    window: browserWindow,
     ready: Promise.resolve(),
     token: '',
     generation: 0,
     applied: false,
-    managed: true,
-    skipped: new Set()
+    managed: true
   };
   windows.set(wc.id, state);
   wc.on('console-message', details => onConsole(state, details));
@@ -243,10 +252,22 @@ function attach(browserWindow) {
   wc.on('did-navigate-in-page', (event, url, isMainFrame) =>
     onRoute(state, event, url, isMainFrame)
   );
-  wc.once('destroyed', () => windows.delete(wc.id));
+  const onReady = () => {
+    if (!wc.isDestroyed() && !state.applied && !wc.isLoadingMainFrame() && activePage(state))
+      enqueue(state, state.generation);
+  };
+  // In Electron a cached document can still report loading during
+  // did-finish-load. The queue coalesces both callbacks for the same page.
+  wc.on('did-stop-loading', onReady);
+  browserWindow.on('show', onReady);
+  wc.once('destroyed', () => {
+    browserWindow.removeListener('show', onReady);
+    wc.removeListener('did-stop-loading', onReady);
+    windows.delete(wc.id);
+  });
   profiles.attach(state);
   const url = stateUrl(state);
-  if (eligible(url)) {
+  if (activePage(state, url)) {
     // Already past the load event (windows that existed before this injection,
     // or a window whose load finished between creation and attach).
     if (!wc.isLoadingMainFrame()) enqueue(state, state.generation);
@@ -283,5 +304,5 @@ const snowloraWindow = BrowserWindow.getAllWindows().find(browserWindow => {
 });
 if (!snowloraWindow) return;
 const targetState = manager.attach(snowloraWindow);
-if (!targetState || !eligible(stateUrl(targetState))) return;
+if (!targetState || !activePage(targetState)) return;
 await targetState.ready;

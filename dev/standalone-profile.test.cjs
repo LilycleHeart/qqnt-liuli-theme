@@ -49,6 +49,10 @@ test('load.js 按窗口路由识别主题范围，跳过空白池窗、登录、
   for (const route of ['#/main/message', '#/setting/settings/about', '#/chat', '#/group-profile']) {
     assert.equal(eligible(base + route), true, route);
   }
+  assert.equal(eligible(base + '#/chat?name=share&note=screen'), true);
+  assert.equal(eligible('app://other/renderer/index.html#/main'), false);
+  assert.equal(eligible('app://./unrelated/renderer/index.html#/main'), false);
+  assert.equal(eligible(base + '#unexpected'), false);
   // A pooled document may later become a real chat without changing its query.
   assert.equal(eligible(base + '?chatPoolWin=1#/blank'), false);
   assert.equal(eligible(base + '?chatPoolWin=1#/chat'), true);

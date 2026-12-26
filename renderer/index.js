@@ -87,32 +87,36 @@
       /* #49 / #52：通话、屏幕共享这些窗口都带原生视频层，主题不能在上面铺
        * 壁纸 / 材质 / isolation / 入场动画。除了已知的 #/av 和带 screen/share 的路由，
        * QQ 的屏幕共享壳窗口是 about:blank（hash 为空、没有 #/av），也要一并排除。 */
+      const route = hash.split(/[?&]/, 1)[0];
       const isAv =
-        /^#\/av(\/|$)/.test(hash) || /screen|share/i.test(hash) || location.protocol === 'about:';
+        /^#\/av(?:\/|$)/i.test(route) || /screen|share/i.test(route) || location.protocol === 'about:';
+      // An existing UI document can return to the pool without a page load.
+      const excluded = isAv || !/^#\/[^/]/.test(route) || /^#\/(?:blank|tray-menu)(?:\/|$)/i.test(route);
+      const changed = (body.dataset.liuliSuspended === '1') !== excluded;
+      if (changed) {
+        if (excluded) body.dataset.liuliSuspended = '1';
+        else delete body.dataset.liuliSuspended;
+        const panel = document.getElementById?.('liuli-panel-style');
+        if (panel) panel.media = excluded ? 'not all' : 'all';
+      }
       if ((body.dataset.liuliAv === '1') !== isAv) {
         if (isAv) body.dataset.liuliAv = '1';
         else delete body.dataset.liuliAv;
-        if (typeof llWpLast !== 'undefined' && llWpLast !== null) renderWallpaper(llWpLast);
       }
       const isMini = isMiniFishingWindow();
       const hadMini = body.dataset.liuliMiniFishing === '1';
       if (hadMini !== isMini) {
         if (isMini) body.dataset.liuliMiniFishing = '1';
         else delete body.dataset.liuliMiniFishing;
-        if (typeof llWpLast !== 'undefined' && llWpLast !== null) renderWallpaper(llWpLast);
       }
-      const scope =
-        hash.indexOf('#/setting') === 0
-          ? 'setting'
-          : hash.indexOf('#/main') === 0
-            ? 'main'
-            : hash === '' || hash === '#/blank'
-              ? 'boot'
-              : 'aux';
+      const scope = excluded ? 'boot' : /^#\/setting(?:\/|$)/.test(route) ? 'setting' :
+        /^#\/main(?:\/|$)/.test(route) ? 'main' : 'aux';
       if (body.dataset.liuliScope !== scope) {
         body.dataset.liuliScope = scope;
         window.dispatchEvent(new Event('liuli-scope'));
       }
+      if ((changed || hadMini !== isMini) && typeof llWpLast !== 'undefined' && llWpLast !== null)
+        renderWallpaper(llWpLast);
       if (typeof syncActiveThemeCss === 'function') syncActiveThemeCss();
       const auxId = 'liuli-aux-motion-style';
       const needAuxMotion = (scope === 'aux' || scope === 'setting') && !isAv;
@@ -934,6 +938,14 @@
   function syncActiveThemeCss(force = false) {
     const body = document.body;
     if (!rawThemeCss || !body) return;
+    if (body.dataset?.liuliSuspended === '1') {
+      activeThemeCssKey = '';
+      const style = ensureStyle();
+      const suspended = '#liuli-input-overlay,#liuli-nav-handle,#liuli-ctl-shield,#liuli-settings-entry,' +
+        '#liuli-settings-dialog,#liuli-embedded,.liuli-top-hint,.liuli-pin-surface,.liuli-pin-heading{display:none!important}';
+      if (style.textContent !== suspended) style.textContent = suspended;
+      return;
+    }
     let key = body.classList?.contains('q-theme-tokens-dark') ? '1' : '0';
     for (let i = 0; i < STABLE_BODY_ATTRS.length; i++) {
       const attr = STABLE_BODY_ATTRS[i];
@@ -5060,7 +5072,7 @@
     if (wallpaperPageHidden) return;
     const el = ensureWallpaperStyle();
     if (window.LiuliVideoWallpaper) {
-      window.LiuliVideoWallpaper.apply(state).catch(error => {
+      window.LiuliVideoWallpaper.apply(document.body.dataset.liuliSuspended === '1' ? null : state).catch(error => {
         console.warn('[theme] video wallpaper:', error && error.message);
         toast('视频壁纸无法播放，暂时显示首帧：' + llErrText(error));
       });
@@ -5068,7 +5080,7 @@
     /* #49 / #52：通话、屏幕共享窗口是原生视频层，迷你窗是透明窗口，
      * 铺壁纸会把原生画面盖住；CSS 侧还有 content:none 双保险。 */
     if (
-      document.body.dataset.liuliAv === '1' ||
+      document.body.dataset.liuliAv === '1' || document.body.dataset.liuliSuspended === '1' ||
       isMiniFishingWindow()
     ) {
       cancelNoticeWallpapers();
@@ -6923,6 +6935,24 @@
         })
       );
       rawThemeCss = chunks.join('\n');
+      // A pooled chat can become a settings page without a new document.
+      // Only load the settings sheets when needed, and keep their original order.
+      let withSettings = hash.startsWith('#/setting');
+      const syncRouteSheets = async () => {
+        const settings = document.body.dataset.liuliScope === 'setting';
+        if (settings === withSettings) return;
+        const files = ['panel.css', 'settings-page.css'];
+        const extra = settings ? await Promise.all(files.map(file => loadText(file))) : ['', ''];
+        if (settings !== (document.body.dataset.liuliScope === 'setting') || withSettings === settings) return;
+        files.forEach((file, i) => { chunks[FILES.indexOf(file)] = extra[i]; });
+        withSettings = settings;
+        rawThemeCss = chunks.join('\n');
+        syncActiveThemeCss(true);
+      };
+      window.addEventListener('liuli-scope', () => {
+        syncRouteSheets().catch(error => console.warn('[theme] settings stylesheet:', error));
+      });
+      await syncRouteSheets();
       syncActiveThemeCss(true);
       document.body.dataset.liuliTheme = 'dsh';
       llApplyFont();
