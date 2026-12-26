@@ -1,0 +1,219 @@
+'use strict';
+
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const fs = require('node:fs/promises');
+const path = require('node:path').win32;
+const { fileURLToPath } = require('node:url');
+const run = promisify(execFile);
+const MAX_MONITORS = 64;
+const TTL = 10000;
+
+// Fixed PowerShell program, not a shell command assembled from renderer input.
+// -control getWallpaper is the only supported operation. Some GUI releases
+// write to CONOUT$ instead of the redirected stdout. In that case, inspect
+// just the text written during the request in this private, hidden console.
+const PROBE = String.raw`
+$ErrorActionPreference = 'Stop'
+$env:PSModulePath = "$PSHOME\Modules"
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$steam = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
+if (!$steam) {
+  $steam = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam' -ErrorAction SilentlyContinue).InstallPath
+}
+$info = @{ steam = $steam; root = ''; running = $false; current = '' }
+$session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+foreach ($we in (Get-Process -Name wallpaper64,wallpaper32 -ErrorAction SilentlyContinue)) {
+  if ($we.SessionId -ne $session) { continue }
+  try {
+    $exe = $we.Path
+    if ($exe -notmatch '^[A-Za-z]:\\.+\\wallpaper_engine\\wallpaper(32|64)\.exe$') { continue }
+    $sig = Get-AuthenticodeSignature -LiteralPath $exe
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '^CN=(Skutta Software GmbH|Kristjan Skutta)(,|$)') { continue }
+    $we.Refresh()
+    if ($we.HasExited -or $we.Path -ne $exe) { continue }
+    $info.root = [IO.Path]::GetDirectoryName($exe)
+    $info.running = $true
+    if (!$env:LIULI_WE_MONITOR) { break }
+    $index = [int]$env:LIULI_WE_MONITOR
+    if ($index -lt 0 -or $index -ge 64) { break }
+    $before = $Host.UI.RawUI.CursorPosition
+    $start = [Diagnostics.ProcessStartInfo]::new($exe)
+    $start.Arguments = '-control getWallpaper -monitor ' + $index
+    $start.WorkingDirectory = $info.root
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    if ($we.HasExited) { break }
+    $query = [Diagnostics.Process]::Start($start)
+    try {
+      $stdout = $query.StandardOutput.ReadToEndAsync()
+      $stderr = $query.StandardError.ReadToEndAsync()
+      if (!$query.WaitForExit(3500) -or $query.ExitCode -ne 0) { break }
+      if ($stdout.Wait(200)) { $info.current = $stdout.Result.Trim() }
+      if (!$info.current -and $before.X -eq 0 -and $before.Y -eq 0) {
+        $after = $Host.UI.RawUI.CursorPosition
+        $width = $Host.UI.RawUI.BufferSize.Width
+        $count = $after.Y * $width + $after.X
+        if ($count -gt 0 -and $count -le 32768 -and $width -gt 0 -and $width -le 32768) {
+          $rect = [Management.Automation.Host.Rectangle]::new(0, 0, $width - 1, $after.Y)
+          $cells = $Host.UI.RawUI.GetBufferContents($rect)
+          $text = [Text.StringBuilder]::new()
+          for ($i=0; $i -lt $count; $i++) {
+            $cell = $cells[[int][Math]::Floor($i / $width), ($i % $width)]
+            if ($cell.BufferCellType -ne 'Trailing') { [void]$text.Append($cell.Character) }
+          }
+          $info.current = $text.ToString().Trim()
+        }
+      }
+    } finally { $query.Dispose() }
+    break
+  } catch { if ($info.running) { break } }
+}
+[Console]::WriteLine((ConvertTo-Json -Compress -InputObject $info))
+`;
+
+async function probeWindows(monitor) {
+  if (process.platform !== 'win32') return {};
+  const shell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const { stdout } = await run(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', PROBE], {
+    windowsHide: true, timeout: 8000, maxBuffer: 256 * 1024, encoding: 'utf8',
+    env: { ...process.env, LIULI_WE_MONITOR: monitor == null ? '' : String(monitor) }
+  });
+  return JSON.parse(stdout.trim());
+}
+
+function localPath(raw) {
+  if (typeof raw !== 'string' || raw.length > 32768) return '';
+  let value = raw.trim().replace(/^"(.*)"$/, '$1');
+  if (/^file:/i.test(value)) {
+    try { value = fileURLToPath(value, { windows: true }); } catch { return ''; }
+  }
+  if (!/^[a-z]:[\\/]/i.test(value) || /[:<>"|?*\x00-\x1f]/.test(value.slice(2))) return '';
+  return path.normalize(value);
+}
+
+async function readSmall(filename, limit) {
+  let handle;
+  try {
+    handle = await fs.open(filename, 'r');
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > limit) return '';
+    const data = Buffer.alloc(info.size);
+    const { bytesRead } = await handle.read(data, 0, data.length, 0);
+    return data.toString('utf8', 0, bytesRead).replace(/^\uFEFF/, '');
+  } catch { return ''; }
+  finally { await handle?.close().catch(() => {}); }
+}
+
+function unique(paths) {
+  const seen = new Set();
+  return paths.filter(p => {
+    if (!p || seen.has(p.toLowerCase())) return false;
+    seen.add(p.toLowerCase());
+    return true;
+  });
+}
+
+function currentSlots(raw) {
+  let config;
+  try { config = JSON.parse(raw); } catch { return []; }
+  // Ignore recent history and screensavers. The profile key is installation-
+  // specific; some versions put the active profile name at the top level.
+  const accounts = Object.values(config || {});
+  const profiles = [...accounts.filter(v => typeof v === 'string').map(key => config[key]), config, ...accounts];
+  for (const profile of profiles) {
+    const selected = profile?.general?.wallpaperconfig?.selectedwallpapers;
+    if (!selected || typeof selected !== 'object') continue;
+    const slots = Object.entries(selected)
+      .filter(([, item]) => localPath(item?.file))
+      .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))
+      .slice(0, MAX_MONITORS).map(([, item]) => item);
+    if (slots.length) return slots;
+  }
+  return [];
+}
+
+function createDiscovery({
+  probe = probeWindows, read = readSmall, now = Date.now,
+  stat = name => fs.stat(name), defaultSteam = path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Steam')
+} = {}) {
+  let last, pending;
+  const info = async name => {
+    if (!name) return null;
+    try { return await stat(name); } catch { return null; }
+  };
+  const isFile = async name => (await info(name))?.isFile() || false;
+  const isDir = async name => (await info(name))?.isDirectory() || false;
+
+  async function locate(data) {
+    let root = localPath(data.root);
+    if (!(await isDir(root))) root = '';
+    const libraries = unique([localPath(data.steam), localPath(defaultSteam)]);
+    if (root && /\\steamapps\\common\\wallpaper_engine$/i.test(root))
+      libraries.push(path.resolve(root, '..', '..', '..'));
+    for (const base of unique(libraries)) {
+      const vdf = await read(path.join(base, 'steamapps', 'libraryfolders.vdf'), 2 * 1024 * 1024);
+      for (const [, value] of vdf.matchAll(/^\s*"(?:path|\d+)"\s+"([^"\r\n]+)"/gmi))
+        libraries.push(localPath(value.replace(/\\\\/g, '\\')));
+    }
+    const workshopRoots = [];
+    for (const base of unique(libraries).slice(0, 64)) {
+      const steamapps = path.join(base, 'steamapps');
+      if (!root) {
+        const candidate = path.join(steamapps, 'common', 'wallpaper_engine');
+        if (await isFile(path.join(candidate, 'config.json'))) root = candidate;
+      }
+      const workshop = path.join(steamapps, 'workshop', 'content', '431960');
+      if (await isDir(workshop)) workshopRoots.push(workshop);
+    }
+    return { root, workshopRoots };
+  }
+
+  async function scan(monitor, needCurrent) {
+    let data;
+    try { data = await probe(needCurrent ? monitor : null); } catch { data = {}; }
+    const { root, workshopRoots } = await locate(data);
+    const running = data.running === true && !!root && root === localPath(data.root);
+    const configFile = root && path.join(root, 'config.json');
+    const mtime = (await info(configFile))?.mtimeMs;
+    const slots = currentSlots(configFile ? await read(configFile, 16 * 1024 * 1024) : '');
+    const valid = (await Promise.all(slots.map(async item => {
+      const file = localPath(item.file);
+      return await isFile(file) ? { file, items: item.playlist?.items } : null;
+    }))).filter(Boolean);
+    const answer = running && needCurrent ? localPath(data.current) : '';
+    const api = await isFile(answer) ? answer : '';
+    const slot = (api && valid.find(s => s.file.toLowerCase() === api.toLowerCase())) || valid[monitor];
+    const current = api || slot?.file || '';
+    const source = api ? 'api' : current ? 'config' : 'none';
+    const currentFiles = valid.map(s => s.file);
+    if (api && monitor <= currentFiles.length) currentFiles[monitor] = api;
+    const playlist = [];
+    if (Array.isArray(slot?.items)) {
+      const paths = unique(slot.items.slice(0, 4096).map(v => localPath(typeof v === 'string' ? v : v?.file)));
+      for (let i = 0; i < paths.length; i += 32) {
+        const batch = paths.slice(i, i + 32);
+        const ok = await Promise.all(batch.map(isFile));
+        playlist.push(...batch.filter((_, index) => ok[index]));
+      }
+    }
+    const result = { running, root, workshopRoots, current, source, currentFiles, playlist, monitorCount: currentFiles.length };
+    last = { result, monitor, needCurrent, configFile, mtime, time: now() };
+    return result;
+  }
+
+  return async function discover({ monitor = 0, needCurrent = true } = {}) {
+    if (!Number.isInteger(monitor) || monitor < 0 || monitor >= MAX_MONITORS) throw new Error('monitor');
+    const cached = last;
+    if (cached && cached.monitor === monitor && (cached.needCurrent || !needCurrent) &&
+        now() - cached.time < TTL && (await info(cached.configFile))?.mtimeMs === cached.mtime)
+      return cached.result;
+    if (pending?.monitor === monitor && (pending.needCurrent || !needCurrent)) return pending.work;
+    const job = { monitor, needCurrent, work: scan(monitor, needCurrent) };
+    pending = job;
+    try { return await job.work; } finally { if (pending === job) pending = null; }
+  };
+}
+
+module.exports = { createDiscovery };
