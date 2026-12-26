@@ -312,7 +312,89 @@
     }
     return false;
   }
+
+  const pinnedMoreScope = '[data-liuli-scope="main"][data-liuli-wide][data-liuli-nav-pin]';
+  const sidebarMoreMenu = '.more-menu.q-context-menu.q-context-menu__mixed-type:not(.q-context-sub-menu__container, .aio-right-click-menu, .bar-more-menu, .bar-more-menu-inner)';
+  const sidebarMoreTrigger = '.container-sidebar .sidebar__menu .func-menu-more-component .icon-item';
+  const pinnedMoreMarker = 'data-liuli-sidebar-more-positioned';
+  const pinnedMoreGeometry = ['--ll-sidebar-more-edge', '--ll-sidebar-more-min', '--ll-sidebar-more-max'];
+  let pinnedMoreMenu = null;
+  let pinnedMoreAnchor = null;
+  let pinnedMoreSidebar = null;
+  const pinnedMoreResize = new ResizeObserver(positionPinnedMoreMenu);
+  const pinnedMoreAttributes = new MutationObserver(bindPinnedMoreMenu);
+  const pinnedMoreScopeObserver = new MutationObserver(bindPinnedMoreMenu);
+
+  function clearPinnedMorePlacement() {
+    if (!pinnedMoreMenu?.hasAttribute(pinnedMoreMarker)) return;
+    pinnedMoreMenu.removeAttribute(pinnedMoreMarker);
+    for (const property of pinnedMoreGeometry) pinnedMoreMenu.style.removeProperty(property);
+  }
+
+  function positionPinnedMoreMenu() {
+    const menu = pinnedMoreMenu;
+    if (!menu?.isConnected || !pinnedMoreAnchor?.isConnected || !pinnedMoreSidebar?.isConnected) {
+      clearPinnedMorePlacement();
+      return;
+    }
+    const rect = menu.getBoundingClientRect();
+    const trigger = pinnedMoreAnchor.getBoundingClientRect();
+    const sidebar = pinnedMoreSidebar.getBoundingClientRect();
+    const css = getComputedStyle(menu);
+    if (!sidebar.width || !trigger.width || !rect.width || !rect.height ||
+        css.position !== 'fixed' || css.visibility !== 'visible') {
+      clearPinnedMorePlacement();
+      return;
+    }
+    // In a narrow window, keep the whole trigger clickable when the menu overlaps its row.
+    const triggerEdge = rect.top < trigger.bottom && rect.bottom > trigger.top ? trigger.right : 0;
+    const bounds = [sidebar.right, Math.max(0, triggerEdge), document.documentElement.clientWidth - rect.width];
+    for (const [index, property] of pinnedMoreGeometry.entries()) {
+      const value = `${bounds[index]}px`;
+      if (menu.style.getPropertyValue(property) !== value) menu.style.setProperty(property, value);
+    }
+    if (!menu.hasAttribute(pinnedMoreMarker)) menu.setAttribute(pinnedMoreMarker, '');
+  }
+
+  function bindPinnedMoreMenu() {
+    const anchor = document.body.matches(pinnedMoreScope) ? document.querySelector(sidebarMoreTrigger) : null;
+    const sidebar = anchor?.closest('.container-sidebar') || null;
+    const roots = anchor ? [...document.body.querySelectorAll(':scope > .more-menu')] : [];
+    const menus = roots.filter(node => node.matches(sidebarMoreMenu) && node.style.left && node.style.top);
+    const menu = menus.length === 1 ? menus[0] : null;
+    pinnedMoreAttributes.disconnect();
+    for (const root of roots) {
+      pinnedMoreAttributes.observe(root, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    }
+    if (menu !== pinnedMoreMenu || anchor !== pinnedMoreAnchor || sidebar !== pinnedMoreSidebar) {
+      clearPinnedMorePlacement();
+      pinnedMoreResize.disconnect();
+      pinnedMoreMenu = menu;
+      pinnedMoreAnchor = anchor;
+      pinnedMoreSidebar = sidebar;
+      if (menu) {
+        pinnedMoreResize.observe(menu, { box: 'border-box' });
+        pinnedMoreResize.observe(anchor, { box: 'border-box' });
+        pinnedMoreResize.observe(sidebar, { box: 'border-box' });
+        pinnedMoreResize.observe(document.documentElement);
+      }
+    }
+    positionPinnedMoreMenu();
+  }
+
+  function pinnedMoreBindingChanged(record) {
+    if (record.target === document.body &&
+        [...record.addedNodes, ...record.removedNodes].some(node => node.matches?.('.more-menu'))) return true;
+    return !inIgnoredScrollScope(record.target) && [...record.addedNodes].some(node =>
+      node.matches?.(sidebarMoreTrigger) || node.querySelector?.(sidebarMoreTrigger));
+  }
+
   const shortcutObserver = new MutationObserver(records => {
+    if (document.body.matches(pinnedMoreScope) &&
+        (pinnedMoreAnchor?.isConnected === false || pinnedMoreSidebar?.isConnected === false ||
+          (pinnedMoreMenu && pinnedMoreMenu.parentElement !== document.body) || records.some(pinnedMoreBindingChanged))) {
+      bindPinnedMoreMenu();
+    }
     if (!shortcutsEnabled) return;
     if (records.some(record => {
       const target = record.target;
@@ -323,6 +405,10 @@
     })) scheduleShortcuts();
   });
   shortcutObserver.observe(document.body, { childList: true, subtree: true });
+  pinnedMoreScopeObserver.observe(document.body, {
+    attributes: true,
+    attributeFilter: ['data-liuli-scope', 'data-liuli-wide', 'data-liuli-nav-pin', 'style']
+  });
   function shortcutsStorage(event) {
     if (event.key === 'liuli-layout') configuredShortcuts();
     else if (event.key === SHORTCUTS_KEY) scheduleShortcuts();
@@ -332,6 +418,11 @@
   window.__liuliSidebarShortcuts = { apply: sidebarShortcutLimit, dispose() {
     sidebarShortcutLimit(false);
     shortcutObserver.disconnect();
+    pinnedMoreScopeObserver.disconnect();
+    pinnedMoreAttributes.disconnect();
+    pinnedMoreResize.disconnect();
+    clearPinnedMorePlacement();
+    pinnedMoreMenu = pinnedMoreAnchor = pinnedMoreSidebar = null;
     document.removeEventListener('click', shortcutPinClick, true);
     window.removeEventListener('storage', shortcutsStorage);
     delete window.__liuliSidebarShortcuts;
@@ -341,5 +432,6 @@
   const sidebarShortcut = () => false;
 
   window.LiuliQQ = Object.freeze({ messageRecord, loadedMessageSequence, selfUid, contactType, sidebarShortcut, sidebarShortcutLimit });
+  bindPinnedMoreMenu();
   configuredShortcuts();
 })();

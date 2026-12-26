@@ -312,3 +312,11 @@ body[data-liuli-nav-pin][data-liuli-scope='main'][data-liuli-wide]
 body[data-liuli-nav-pin] #liuli-nav-handle:not(#ll) {
   display: none !important;
 }
+
+/* 只改「更多」主菜单的 left，保留固定定位子菜单的视口参照。 */
+body[data-liuli-nav-pin][data-liuli-scope='main'][data-liuli-wide] >
+  .more-menu.q-context-menu.q-context-menu__mixed-type[data-liuli-sidebar-more-positioned] {
+  left: max(var(--ll-sidebar-more-min), min(
+    calc(var(--ll-sidebar-more-edge) + var(--ll-dock-gap)), var(--ll-sidebar-more-max)
+  )) !important;
+}
