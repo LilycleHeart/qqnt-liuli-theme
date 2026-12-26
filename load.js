@@ -71,6 +71,12 @@ function createMethods(state) {
   const wc = state.wc;
   return {
     selfUid: () => wc.executeJavaScript('window.LiuliQQ.selfUid()'),
+    remoteWallpaper: args => {
+      const url = stateUrl(state);
+      if (!args?.cancel && (!eligible(url) || !/^#\/(?:main|setting)(?:[/?]|$)/i.test(new URL(url).hash))) return null;
+      const loader = (globalThis.__liuliRemoteImage ??= require('./remote-wallpaper.cjs')());
+      return loader(wc, args);
+    },
     async openExternal(value) {
       const url = new URL(value);
       if (!['http:', 'https:'].includes(url.protocol)) throw new Error('只支持 HTTP/HTTPS 外链');

@@ -1052,6 +1052,7 @@
   }
   async function llResetAll() {
     try {
+      remoteWallpaper?.pause();
       if (window.LiuliVideoWallpaper) await window.LiuliVideoWallpaper.clearAll();
       for (const key of Object.keys(localStorage)) {
         if (/^liuli[-_]/i.test(key)) localStorage.removeItem(key);
@@ -5210,11 +5211,16 @@
       img.src = src;
     });
   }
-  async function readImageFile(file, maxW) {
+  async function readImageFile(file, maxW, fromNetwork = false) {
     const started = Date.now();
     try {
-      const raw = await llReadFileAsDataUrl(file);
+      const raw = fromNetwork ? file : await llReadFileAsDataUrl(file);
       const img = await llDecodeImage(raw);
+      if (fromNetwork && (!img.naturalWidth || !img.naturalHeight ||
+          img.naturalWidth * img.naturalHeight > 32000000 ||
+          Math.max(img.naturalWidth, img.naturalHeight) > 16384)) {
+        throw new Error('图片尺寸超出限制');
+      }
       const cap = Number(maxW) > 0 ? Number(maxW) : LL_WP_ENCODE_WIDTHS[0];
       const widths = [];
       if (img.naturalWidth > 0 && img.naturalWidth <= cap) widths.push(img.naturalWidth);
@@ -5309,8 +5315,9 @@
     b.textContent = text;
     return b;
   }
-  function llApplyWallpaper(st) {
+  function llApplyWallpaper(st, fromNetwork = false) {
     const saved = saveWallpaperState(st, true);
+    if (!saved.ok && fromNetwork) return saved;
     if (st && st.src && !getImageRatio(st.src)) {
       primeImageRatio(st.src).then(function (ratio) {
         if (!ratio || loadWallpaperState().src !== st.src) return;
@@ -5325,6 +5332,23 @@
     }
     return saved;
   }
+  const remoteWallpaper = window.LiuliRemoteWallpaper?.create({
+    encode: src => readImageFile(src, 2560, true),
+    revision: llWallpaperRev,
+    apply(image) {
+      const previous = loadWallpaperState();
+      rememberImage(image.dataUrl, { ratio: image.ratio });
+      const saved = llApplyWallpaper({
+        src: image.dataUrl, area: null, fit: previous.fit || 'cover',
+        kind: 'image', videoId: null, name: '网络壁纸'
+      }, true);
+      if (saved.ok && previous.videoId && window.LiuliVideoWallpaper) {
+        window.LiuliVideoWallpaper.remove(previous.videoId).catch(console.warn);
+      }
+      if (saved.ok && llModeAdviceRefresh) llModeAdviceRefresh();
+      return saved.ok;
+    }
+  });
   const LL_MAIN_VP_KEY = 'liuli-dsh-main-viewport';
   function llMainViewportRatio() {
     if (document.body && document.body.dataset.liuliScope === 'main')
@@ -5380,6 +5404,7 @@
     fileName.className = 'liuli-wp-filename';
     const removeBtn = llBtn('移除', 'ghost');
     removeBtn.addEventListener('click', function () {
+      remoteWallpaper?.pause();
       let ok = true;
       let error = '';
       const oldVideo = loadWallpaperState().videoId;
@@ -5407,6 +5432,7 @@
     pick.addEventListener('change', function () {
       const f = pick.files && pick.files[0];
       if (!f) return;
+      remoteWallpaper?.pause();
       auditWallpaper('pick', {
         file: {
           name: String(f.name || ''),
@@ -5470,6 +5496,7 @@
     row.appendChild(fileName);
     row.appendChild(pick);
     block.appendChild(row);
+    remoteWallpaper?.mount(host);
     const advice = document.createElement('div');
     advice.className = 'liuli-wp-advice';
     advice.hidden = true;
@@ -6294,6 +6321,7 @@
     '主题': ['明暗模式与跟随系统', true],
     '材质': ['透明度、模糊、泛光与阴影', true],
     '壁纸设置': ['图片、视频与显示方式', true],
+    '网络壁纸': ['从 HTTPS 接口获取图片并定时更换', true],
     '颜色角色': ['强调色、气泡与文字配色', true],
     '颜色来源': ['从壁纸取色或选择自定义颜色', true],
     '聊天消息': ['气泡样式、头像与图片昵称', true],

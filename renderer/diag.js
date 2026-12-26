@@ -761,7 +761,8 @@
       out.mime = mimeOf(wallpaperSrcOf(value));
       return out;
     }
-    if (SENSITIVE_KEY.test(key)) return out;
+    // A user-provided wallpaper endpoint can include API keys in its query.
+    if (key === 'liuli-dsh-remote-wallpaper' || SENSITIVE_KEY.test(key)) return out;
     if (value && (value.charAt(0) === '{' || value.charAt(0) === '[')) {
       out.jsonOk = safe(() => {
         JSON.parse(value);

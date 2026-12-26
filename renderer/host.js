@@ -21,6 +21,7 @@
       return assets[name] || { name, fetchOk: false, status: 404, bytes: 0, text: '' };
     },
     selfUid: () => request('selfUid'),
+    remoteWallpaper: (id, cancel = false) => request('remoteWallpaper', { id, cancel }),
     openExternal: url => request('openExternal', url),
     diagExport: payload => request('diagExport', payload),
     diagOpenPath: path => request('diagOpenPath', path),
