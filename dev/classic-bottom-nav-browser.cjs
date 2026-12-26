@@ -1,0 +1,201 @@
+'use strict';
+// QQ 9.9.36 classic shell, simplified native markup and no live QQ connection.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require(process.argv[2] || 'playwright');
+const root = path.resolve(__dirname, '..');
+const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+const layout = read('renderer/layout-custom.js');
+const source = read('renderer/index.js');
+const css = [...source.slice(source.indexOf('  const FILES = ['), source.indexOf('  const STYLE_ID')).matchAll(/'([^']+\.css)'/g)]
+  .map(([, file]) => 'assets/' + file).filter(file => fs.existsSync(path.join(root, file)) && !/(settings-page|panel)\.css$/.test(file))
+  .map(read).join('\n');
+const compiler = source.slice(source.indexOf('  const STABLE_BODY_ATTRS = ['), source.indexOf('  let rawThemeCss = '));
+const native = `
+body,html{margin:0;overflow:hidden;font:14px sans-serif;--ll-acrylic:158,178,234;--ll-material-opacity:.5;--ll-radius:12px}
+.global-container{display:flex;flex-direction:column;height:100vh;width:100vw;overflow:hidden}
+.topbar{flex-shrink:0;height:147px}
+.global-container .container-content{display:flex;flex:1 1 0%;flex-direction:row;height:0;overflow:hidden}
+.global-container .container-content .container-content-view{flex:1 1 0%;width:0;overflow:auto}
+.sidebar{display:flex;flex-direction:column;height:100%;justify-content:space-between;overflow:hidden;position:relative;width:52px;flex-shrink:0}
+.container--narrow .sidebar{width:48px}
+.sidebar .sidebar-nav,.sidebar .sidebar-wrapper{display:flex;flex-direction:column;height:100%;justify-content:space-between;position:relative;width:100%}
+.sidebar .sidebar__upper{display:flex;flex:1 1 0%;flex-direction:column;overflow:hidden;padding-top:8px}
+.sidebar .sidebar__lower{align-items:center;display:flex;flex-direction:column;justify-content:center;padding-bottom:8px}
+.nav{display:flex;flex:1 1 0%;flex-direction:column;align-items:center}
+.nav .nav-item{display:flex;align-items:center;justify-content:center;height:36px;width:36px;flex-shrink:0;margin-bottom:4px;border:0}
+.func-menu .func-menu__item_wrap{margin-top:4px;display:flex;justify-content:center}
+.func-menu .icon-item{width:34px;height:34px;border:0}
+.sidebar button{background:#d3e4f7;color:#123}
+[aria-pressed="true"]{box-shadow:inset 0 0 0 2px #4671ab}
+`;
+const top = ['消息 34条未读', '联系人', '空间', '频道', '更多'];
+const bottom = ['收藏', '文件', '邮箱', '更多'];
+const icon = '<svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="currentColor"/></svg>';
+const sidebar = `<aside class="sidebar container-sidebar"><nav class="sidebar-nav">
+  <div class="sidebar-wrapper" role="toolbar">
+    <div class="sidebar__upper"><div class="nav sidebar__nav">${top.map((name, i) =>
+      '<button class="nav-item" aria-pressed="' + (!i) + '" aria-label="' + name + '" data-id="' + i + '">' +
+      icon + (!i ? '<span class="q-badge-num">34</span>' : '') + '</button>').join('')}</div></div>
+    <div class="sidebar__lower"><div class="func-menu sidebar__menu">${bottom.map((name, i) =>
+      '<div class="func-menu__item_wrap"><div class="func-menu__item" role="button" aria-label="' + name +
+      '"><button class="icon-item" aria-label="' + name + '" data-id="' + (i+5) + '">' + icon + '</button></div></div>').join('')}</div>
+      <button class="version-tip-button"></button></div>
+  </div></nav></aside>`;
+const content = `<div class="container-content">${sidebar}<main class="container-content-view"><input class="search" placeholder="搜索"><div style="height:1300px"></div><button id="last">Last</button></main></div>`;
+const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="dsh" data-liuli-scope="main" data-liuli-chat-style="tg"><div id="app"><div class="global-container container--narrow"><header class="topbar">QQ</header>${content}</div></div></body>`;
+(async () => {
+  const browser = await chromium.launch({ headless: true, ...(process.argv[3] ? { executablePath: process.argv[3] } : {}) });
+  const output = process.argv[4];
+  try {
+    const context = await browser.newContext({ viewport: { width: 400, height: 880 } });
+    await context.route('http://liuli.test/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+    const errors = [];
+    const main = await context.newPage(), settings = await context.newPage();
+    for (const [page, name] of [[main, 'main'], [settings, 'settings']]) {
+      page.setDefaultTimeout(3500);
+      page.on('pageerror', e => errors.push(e.message));
+      await page.goto('http://liuli.test/' + name);
+    }
+    await main.setContent(fixture);
+    await main.addScriptTag({ content: compiler + '\nwindow.compile = compileActiveThemeCss;' });
+    await main.addStyleTag({ content: await main.evaluate(source => window.compile(source), css) });
+    await main.addScriptTag({ content: layout });
+    await main.evaluate(() => {
+      window.savedNodes = [...document.querySelectorAll('[data-id]')];
+      window.clicks = [];
+      for (const node of savedNodes) node.addEventListener('click', e => clicks.push([node.dataset.id, e.isTrusted]));
+      LiuliLayout.installLayout();
+    });
+    const container = main.locator('.container-content');
+    const shell = main.locator('.global-container');
+    const fixed = main.locator('[data-liuli-nav-slot="fixed"]');
+    const toggle = main.locator('.liuli-nav-expand');
+    const side = main.locator('.container-sidebar'), view = main.locator('.container-content-view');
+    const original = await side.boundingBox();
+    assert.equal(original.width, 48);
+    assert.equal(await toggle.count(), 0);
+    assert.equal(await main.evaluate(() => localStorage.getItem('liuli-layout')), null);
+    await settings.setViewportSize({ width: 800, height: 1300 });
+    await settings.setContent('<!doctype html><body data-liuli-scope="setting"><div id="settings"></div></body>');
+    await settings.addStyleTag({ content: read('assets/layout-custom.css') });
+    await settings.addScriptTag({ content: layout });
+    await settings.evaluate(() => { LiuliLayout.installLayout(); LiuliLayout.buildLayoutControls(document.querySelector('#settings')); });
+    const nav = settings.locator('.liuli-mode-row').filter({ hasText: '经典模式导航栏' });
+    await nav.getByText('底部', { exact: true }).click();
+    await toggle.waitFor();
+    const check = async (count, open = false) => {
+      await main.waitForFunction(n => document.querySelectorAll('[data-liuli-nav-slot=fixed]').length === n, count);
+      const rect = await side.boundingBox(), list = await view.boundingBox();
+      assert.equal(rect.x, 8);
+      assert.equal(rect.width, list.width);
+      assert.equal(rect.y + rect.height, main.viewportSize().height - 8);
+      assert(list.y + list.height <= rect.y, 'Dock must reserve its own space');
+      assert.equal(rect.height, open ? 88 : 48);
+      const points = await fixed.evaluateAll(nodes => nodes.map(node => {
+        const r = node.getBoundingClientRect();
+        return [r.left, r.top, node.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))];
+      }));
+      assert(points.every(p => p[2] && Math.abs(p[1] - points[0][1]) <= 2));
+      assert.equal(new Set(points.map(p => Math.round(p[0]))).size, count);
+    };
+    await check(5);
+    assert(await main.locator('.q-badge-num').isVisible());
+    assert.equal(await main.locator('[data-id="0"]').getAttribute('aria-pressed'), 'true');
+    await main.locator('#last').click();
+    await main.locator('[data-id="0"]').click();
+    assert.equal(await main.locator('[data-id="5"]').isVisible(), false);
+    await toggle.click();
+    await check(5, true);
+    await main.locator('[data-id="5"]').click();
+    assert.deepEqual(await main.evaluate(() => clicks), [['0', true], ['5', true]]);
+    if (output) {
+      fs.mkdirSync(output, { recursive: true });
+      await main.screenshot({ path: path.join(output, 'classic-bottom-nav.png') });
+    }
+    await main.keyboard.press('Escape');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await toggle.evaluate(t => document.activeElement === t), true);
+    await main.keyboard.press('ArrowLeft');
+    assert.equal(await main.evaluate(() => document.activeElement.dataset.id), '4');
+    await toggle.click();
+    await main.keyboard.press('ArrowUp');
+    assert.equal(await main.evaluate(() => document.activeElement.dataset.id), '8');
+    await main.keyboard.press('ArrowDown');
+    assert.equal(await main.evaluate(() => document.activeElement.dataset.id), '3');
+    await main.locator('.topbar').click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    const list = settings.locator('.liuli-nav-options .liuli-lo-list');
+    const mail = list.locator('[data-order-key="下:邮箱"]');
+    await mail.dragTo(list.locator('[data-order-key="上:消息"]'), { targetPosition: { x: 80, y: 3 } });
+    await main.waitForFunction(() => document.querySelector('[data-id="7"]').closest('[data-liuli-nav-slot]').dataset.liuliNavSlot === 'fixed');
+    assert((await main.locator('[data-id="7"]').boundingBox()).x < (await main.locator('[data-id="0"]').boundingBox()).x);
+    await mail.locator('.liuli-lo-grip').press('ArrowDown');
+    await main.waitForFunction(() => document.querySelector('[data-id="7"]').closest('[data-liuli-nav-slot]').style.getPropertyValue('--liuli-nav-order') === '1');
+    await mail.getByRole('button', { name: '隐藏邮箱' }).click();
+    await main.locator('[data-id="7"]').waitFor({ state: 'hidden' });
+    await main.locator('[data-id="0"]').evaluate(node => { node.setAttribute('aria-label', '消息 99+条未读'); });
+    await mail.getByRole('button', { name: '显示邮箱' }).click();
+    await settings.locator('.liuli-mode-row').filter({ hasText: '底部常驻入口数' }).getByText('3').click();
+    await check(3);
+    await settings.getByText('恢复底部默认顺序和数量').click();
+    await check(5);
+    await main.setViewportSize({ width: 205, height: 480 });
+    await check(3);
+    assert.equal(await main.evaluate(() => document.documentElement.scrollWidth), 205);
+    await shell.evaluate(n => n.className = 'global-container container--wide');
+    await toggle.waitFor({ state: 'detached' });
+    await main.evaluate(() => document.body.dataset.liuliChatStyle = 'classic');
+    await main.evaluate(() => LiuliLayout.applyAll());
+    assert.equal(await container.getAttribute('data-liuli-bottom-nav'), null);
+    assert.equal(await main.locator('[data-liuli-nav-slot]').count(), 0);
+    await shell.evaluate(n => n.className = 'global-container container--narrow');
+    await check(3);
+    assert.equal(await main.evaluate(() => [...document.querySelectorAll('[data-id]')].every((node, i) => node === savedNodes[i])), true);
+    await main.setViewportSize({ width: 400, height: 880 });
+    await shell.evaluate((n, html) => n.querySelector('.container-content').outerHTML = html, content);
+    await check(5);
+    await main.evaluate(() => document.body.dataset.liuliScope = 'aux');
+    await toggle.waitFor({ state: 'detached' });
+    await main.evaluate(() => document.body.dataset.liuliScope = 'main');
+    await check(5);
+    // A short menu should reclaim the expander slot. Overflow must remain
+    // reachable when QQ repopulates the toolbar with many pinned shortcuts.
+    await main.evaluate(() => {
+      const lower = document.querySelector('.sidebar__menu');
+      window.originalTools = [...lower.children];
+      lower.replaceChildren();
+    });
+    await toggle.waitFor({ state: 'hidden' });
+    await check(5);
+    await main.setViewportSize({ width: 250, height: 390 });
+    await main.evaluate(() => {
+      const lower = document.querySelector('.sidebar__menu');
+      lower.append(...originalTools);
+      for (let i = 0; i < 26; i++) {
+        const item = originalTools[0].cloneNode(true);
+        const action = item.querySelector('.func-menu__item');
+        action.dataset.test = i;
+        action.setAttribute('aria-label', '快捷入口' + i);
+        lower.appendChild(item);
+      }
+    });
+    await toggle.waitFor();
+    await toggle.click();
+    await main.locator('[data-test="25"] button').click();
+    await main.locator('[data-test="0"] button').click();
+    await main.keyboard.press('Escape');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    await main.evaluate(() => document.querySelector('.sidebar__menu').replaceChildren(...originalTools));
+    await main.setViewportSize({ width: 400, height: 880 });
+    await check(5);
+    await nav.getByText('左侧（原版）').click();
+    await toggle.waitFor({ state: 'detached' });
+    assert.deepEqual(await side.boundingBox(), original);
+    assert.equal(await main.locator('[data-liuli-nav-slot],[data-liuli-nav-grid],[data-liuli-bottom-nav]').count(), 0);
+    assert.equal(await main.evaluate(() => JSON.parse(localStorage.getItem('liuli-layout-seen')).nav.length), 35);
+    assert.deepEqual(errors, []);
+    console.log('PASS classic bottom navigation, hit testing, native nodes, keyboard, settings, narrow width, shell/route changes and reset');
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -9,6 +9,9 @@
     barPinned: 1,
     inputLayout: 'float',
     navHidden: [],
+    classicNavBottom: false,
+    classicNavOrder: [],
+    classicNavCount: 5,
     titlebar: 'float',
     navPin: false,
     unlockSidebarShortcuts: false,
@@ -88,6 +91,9 @@
     try {
       const cfg = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(KEY) || '{}'));
       cfg.navHidden = navKeys(cfg.navHidden);
+      cfg.classicNavBottom = cfg.classicNavBottom === true;
+      cfg.classicNavOrder = navKeys(cfg.classicNavOrder);
+      if (![3, 4, 5, 6].includes(cfg.classicNavCount)) cfg.classicNavCount = DEFAULTS.classicNavCount;
       return cfg;
     } catch (e) {
       return Object.assign({}, DEFAULTS);
@@ -269,21 +275,158 @@
     const dup = loadSeen().nav.filter(k => k.slice(2) === lab).length > 1;
     return dup ? lab + '（' + (pos === '上' ? '上方' : '底部') + '）' : lab;
   }
-  function applyNav() {
+  // QQ's classic window and the classic message bubble style are independent.
+  // Keep the native toolbar (including its handlers, badges and popup anchors)
+  // in place. Only the CSS grid changes the visual order.
+  let dock = null;
+  let watchedShell = null;
+  const shellObserver = new MutationObserver(() => applyNav());
+  function removeDock() {
+    if (!dock) return;
+    dock.events.abort();
+    dock.resize.disconnect();
+    dock.changes.disconnect();
+    dock.content.removeAttribute('data-liuli-bottom-nav');
+    dock.toolbar.removeAttribute('data-liuli-nav-grid');
+    dock.toolbar.style.removeProperty('--liuli-nav-cols');
+    dock.toolbar.style.removeProperty('--liuli-nav-rows');
+    for (const item of dock.items) clearSlot(item);
+    dock.toggle.remove();
+    dock = null;
+  }
+  function clearSlot(item) {
+    item.removeAttribute('data-liuli-nav-slot');
+    item.style.removeProperty('--liuli-nav-order');
+  }
+  function navTarget(item) {
+    return item.querySelector('[bf-toolbar-item], button, [tabindex]') || item;
+  }
+  function setDockOpen(open) {
+    if (!dock) return;
+    const { content, toolbar, toggle, slots, cols } = dock;
+    const expanded = open && !toggle.hidden;
+    const value = expanded ? 'expanded' : 'compact';
+    if (content.dataset.liuliBottomNav !== value) content.dataset.liuliBottomNav = value;
+    const rows = expanded ? Math.ceil((dock.items.length - slots) / cols) + 1 : 1;
+    if (toolbar.style.getPropertyValue('--liuli-nav-rows') !== String(rows))
+      toolbar.style.setProperty('--liuli-nav-rows', rows);
+    if (toggle.getAttribute('aria-expanded') !== String(expanded)) {
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.title = expanded ? '收起导航' : '展开导航';
+      toggle.setAttribute('aria-label', toggle.title);
+    }
+  }
+  function onDockKey(event) {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const { items, toggle, slots, cols, toolbar, content } = dock;
+    const expanded = content.dataset.liuliBottomNav === 'expanded';
+    if (event.key === 'Escape' && expanded) {
+      event.preventDefault();
+      event.stopPropagation();
+      setDockOpen(false);
+      toggle.focus();
+      return;
+    }
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    const extra = expanded ? items.slice(slots) : [];
+    const visible = [...extra, ...items.slice(0, slots)];
+    if (!toggle.hidden) visible.push(toggle);
+    let current = visible.findIndex(item => item.contains(event.target));
+    if (current < 0 && event.target !== toolbar) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const split = extra.length;
+    if (current < 0) current = split;
+    let next = current;
+    if (event.key === 'ArrowLeft') next--;
+    if (event.key === 'ArrowRight') next++;
+    if (event.key === 'ArrowUp' && expanded) {
+      const previousRow = Math.floor((split - 1) / cols) * cols;
+      next = current < split ? current - cols : Math.min(previousRow + current - split, split - 1);
+    }
+    if (event.key === 'ArrowDown' && current < split)
+      next = current + cols < split ? current + cols : split + current % cols;
+    if (visible[next]) navTarget(visible[next]).focus();
+  }
+  function mountDock(content, toolbar) {
+    toolbar.setAttribute('data-liuli-nav-grid', '');
+    const toggle = el('button', 'liuli-nav-expand');
+    toggle.type = 'button';
+    toggle.innerHTML = '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 6-6 6 6"/></svg>';
+    toolbar.appendChild(toggle);
+    const events = new AbortController();
+    const capture = { signal: events.signal, capture: true };
+    const resize = new ResizeObserver(() => applyNav());
+    resize.observe(content);
+    const changes = new MutationObserver(() => applyNav());
+    changes.observe(toolbar, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'hidden'] });
+    dock = { content, toolbar, toggle, events, resize, changes, items: [] };
+    toggle.addEventListener('click', () => {
+      setDockOpen(content.dataset.liuliBottomNav !== 'expanded');
+      if (content.dataset.liuliBottomNav === 'expanded') toolbar.scrollTop = toolbar.scrollHeight;
+    }, { signal: events.signal });
+    toolbar.addEventListener('keydown', onDockKey, capture);
+    document.addEventListener('pointerdown', event => {
+      if (content.dataset.liuliBottomNav === 'expanded' && !toolbar.contains(event.target)) setDockOpen(false);
+    }, capture);
+  }
+  function updateDock(cfg, list) {
+    const shell = cfg.classicNavBottom ? document.querySelector('.global-container') : null;
+    if (shell !== watchedShell) {
+      watchedShell = shell;
+      shellObserver.disconnect();
+      if (shell) {
+        shellObserver.observe(shell, { attributes: true, attributeFilter: ['class'], childList: true });
+        shellObserver.observe(document.body, { attributes: true, attributeFilter: ['data-liuli-scope'] });
+      }
+    }
+    const content = document.body.dataset.liuliScope === 'main' && shell?.classList.contains('container--narrow')
+      ? shell.querySelector(':scope > .container-content') : null;
+    const sidebar = content?.querySelector(':scope > .container-sidebar');
+    const toolbar = sidebar?.querySelector('.sidebar-wrapper') || sidebar?.querySelector('.sidebar-nav') || sidebar;
+    if (dock && (dock.toolbar !== toolbar || !toolbar.contains(dock.toggle))) removeDock();
+    if (!toolbar) return;
+    const entries = list.filter(({ el }) => toolbar.contains(el) && !el.dataset.liuliHide && !el.hidden &&
+      el.style.display !== 'none' && !el.closest('[hidden]'));
+    if (!entries.length) return removeDock();
+    if (!dock) mountDock(content, toolbar);
+    const order = new Map(cfg.classicNavOrder.map((key, i) => [key, i]));
+    const rank = entry => order.get(entry.key) ?? order.size;
+    entries.sort((a, b) => rank(a) - rank(b));
+    const items = entries.map(entry => entry.el);
+    for (const item of dock.items) if (!items.includes(item)) clearSlot(item);
+    const capacity = Math.max(2, Math.floor((content.clientWidth - 24) / 40));
+    const overflow = items.length > Math.min(capacity, cfg.classicNavCount);
+    const slots = overflow ? Math.min(capacity - 1, cfg.classicNavCount) : items.length;
+    const cols = slots + Number(overflow);
+    Object.assign(dock, { items, slots, cols });
+    dock.toggle.toggleAttribute('hidden', !overflow);
+    if (toolbar.style.getPropertyValue('--liuli-nav-cols') !== String(cols))
+      toolbar.style.setProperty('--liuli-nav-cols', cols);
+    items.forEach((item, i) => {
+      const slot = i < slots ? 'fixed' : 'extra';
+      if (item.dataset.liuliNavSlot !== slot) item.dataset.liuliNavSlot = slot;
+      if (item.style.getPropertyValue('--liuli-nav-order') !== String(i))
+        item.style.setProperty('--liuli-nav-order', i);
+    });
+    setDockOpen(content.dataset.liuliBottomNav === 'expanded');
+  }
+  function applyNav(cfg = loadLayout()) {
     const list = navEntries();
-    if (!list.length) return;
+    if (!list.length) return updateDock(cfg, list);
     rememberIcons('nav', list.map(item => [item.key, item.el]));
     remember(
       'nav',
       list.map(x => x.key)
     );
-    const hidden = loadLayout().navHidden || [];
+    const hidden = cfg.navHidden;
     list.forEach(x => {
       const h = hidden.indexOf(x.key) >= 0;
       if (h) {
         if (x.el.dataset.liuliHide !== '1') x.el.dataset.liuliHide = '1';
       } else if (x.el.dataset.liuliHide) delete x.el.dataset.liuliHide;
     });
+    updateDock(cfg, list);
   }
   let onBarChange = null;
   function applyAll() {
@@ -304,7 +447,7 @@
       if (document.body.dataset.liuliTb !== tb) document.body.dataset.liuliTb = tb;
       document.body.toggleAttribute('data-liuli-nav-pin', !!cfg.navPin);
       if (cfg.navPin && document.body.dataset.liuliRNav) delete document.body.dataset.liuliRNav;
-      applyNav();
+      applyNav(cfg);
       /* #52：输入框按钮顺序/分界属于主窗口和独立聊天窗（#/chat）；
        * 迷你窗等其它非主窗口保留 QQ 原生工具栏，不套主窗的 order/显隐类。 */
       const llMainLike =
@@ -339,13 +482,17 @@
     const row = el('div', 'liuli-wp-fit liuli-mode-row');
     row.appendChild(el('span', '', label));
     const s = el('div', 'liuli-seg');
+    s.setAttribute('role', 'group');
+    s.setAttribute('aria-label', label);
     pairs.forEach(([v, t]) => {
       const b = el('button', 'liuli-seg__item' + (v === cur ? ' is-active' : ''), t);
       b.type = 'button';
+      b.setAttribute('aria-pressed', String(v === cur));
       b.addEventListener('click', () => {
-        s.querySelectorAll('.liuli-seg__item').forEach(x =>
-          x.classList.toggle('is-active', x === b)
-        );
+        s.querySelectorAll('.liuli-seg__item').forEach(x => {
+          x.classList.toggle('is-active', x === b);
+          x.setAttribute('aria-pressed', String(x === b));
+        });
         onPick(v);
       });
       s.appendChild(b);
@@ -392,7 +539,7 @@
         if (opts.sortable !== false) {
           const grip = iconBtn(ICON_GRIP, '拖动排序，或用 ↑ ↓ 键调整');
           grip.classList.add('liuli-lo-grip');
-          grip.setAttribute('aria-label', '调整' + name + '顺序');
+          grip.setAttribute('aria-label', '调整' + (opts.nameOf ? opts.nameOf(name) : name) + '顺序');
           grip.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown');
           grip.addEventListener('keydown', event => {
             const destination = event.key === 'ArrowUp' ? i - 1 : event.key === 'ArrowDown' ? i + 1 : -1;
@@ -442,9 +589,11 @@
         if (opts.toggle) {
           const off = opts.isOff(name);
           const t = iconBtn(off ? ICON_HIDE : ICON_SHOW, off ? '已隐藏，点击显示' : '点击隐藏');
+          t.setAttribute('aria-label', (off ? '显示' : '隐藏') + (opts.nameOf ? opts.nameOf(name) : name));
           t.addEventListener('click', () => {
             opts.toggle(name);
             draw();
+            box.querySelectorAll('.liuli-lo-row')[i]?.querySelector('.liuli-lo-btn:not(.liuli-lo-grip)')?.focus({ preventScroll: true });
           });
           row.appendChild(t);
         }
@@ -627,24 +776,59 @@
       el(
         'div',
         'liuli-field__hint',
-        '仅效率模式生效。固定时导航栏独立占位；自动隐藏时从左边缘唤出。经典模式保留 QQ 原生导航栏。'
+        '仅效率模式生效。固定时导航栏独立占位；自动隐藏时从左边缘唤出。'
       )
     );
-    host.appendChild(el('div', 'liuli-field__hint', '点眼睛图标隐藏或显示侧边栏上的按钮。'));
-    sortList(host, seen.nav.slice(), {
-      iconKind: 'nav',
-      sortable: false,
-      empty: '主界面打开后，侧边栏按钮就会出现在这里。',
-      nameOf: navName,
-      isOff: k => (cfg.navHidden || []).indexOf(k) >= 0,
-      toggle: k => {
-        const h = cfg.navHidden || (cfg.navHidden = []);
-        const i = h.indexOf(k);
-        if (i >= 0) h.splice(i, 1);
-        else h.push(k);
+    seg(host, '经典模式导航栏', [['native', '左侧（原版）'], ['bottom', '底部']],
+      cfg.classicNavBottom ? 'bottom' : 'native', value => {
+        cfg.classicNavBottom = value === 'bottom';
         save();
+        drawNav();
+      });
+    const navOptions = el('div', 'liuli-nav-options');
+    host.appendChild(navOptions);
+    function drawNav() {
+      navOptions.replaceChildren();
+      if (cfg.classicNavBottom) {
+        seg(navOptions, '底部常驻入口数', [3, 4, 5, 6].map(n => [n, String(n)]), cfg.classicNavCount, n => {
+          cfg.classicNavCount = n;
+          save();
+        });
+        navOptions.appendChild(el('div', 'liuli-field__hint',
+          '仅 QQ 经典模式生效。拖动或按 ↑ ↓ 排序，前几项常驻底部。空间不足时点箭头展开其余入口。'));
       }
-    });
+      navOptions.appendChild(el('div', 'liuli-field__hint', '点眼睛图标隐藏或显示按钮，两个模式共用。'));
+      const navItems = cfg.classicNavBottom ? mergedOrder(cfg.classicNavOrder, seen.nav) : seen.nav.slice();
+      sortList(navOptions, navItems, {
+        iconKind: 'nav',
+        sortable: cfg.classicNavBottom,
+        empty: '主界面打开后，导航按钮就会出现在这里。',
+        nameOf: navName,
+        isOff: k => cfg.navHidden.includes(k),
+        toggle: k => {
+          const i = cfg.navHidden.indexOf(k);
+          if (i >= 0) cfg.navHidden.splice(i, 1);
+          else cfg.navHidden.push(k);
+          save();
+        },
+        onChange: list => {
+          cfg.classicNavOrder = list.slice();
+          save();
+        }
+      });
+      if (cfg.classicNavBottom) {
+        const reset = el('button', 'liuli-field__hint liuli-lo-reset', '恢复底部默认顺序和数量');
+        reset.type = 'button';
+        reset.addEventListener('click', () => {
+          cfg.classicNavOrder = [];
+          cfg.classicNavCount = DEFAULTS.classicNavCount;
+          save();
+          drawNav();
+        });
+        navOptions.appendChild(reset);
+      }
+    }
+    drawNav();
     function rebuild() {
       host.innerHTML = '';
       buildLayoutControls(host);

@@ -312,3 +312,92 @@ body[data-liuli-nav-pin][data-liuli-scope='main'][data-liuli-wide]
 body[data-liuli-nav-pin] #liuli-nav-handle:not(#ll) {
   display: none !important;
 }
+
+/* #70 Only QQ's classic main window opts into this layout. The sidebar stays
+ * in normal flow, leaving the last conversation and the search panel usable. */
+@scope (.global-container.container--narrow > .container-content[data-liuli-bottom-nav]) {
+  :scope {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: var(--ll-dock-gap, 8px) !important;
+    min-height: 0 !important;
+  }
+  :scope > .container-content-view {
+    flex: 1 1 0 !important;
+    width: 100% !important;
+    height: 0 !important;
+    min-height: 0 !important;
+  }
+  :scope > .container-sidebar {
+    order: 99 !important;
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: min(46vh, 248px);
+    min-height: 0 !important;
+    -webkit-app-region: no-drag !important;
+  }
+  .container-sidebar > .sidebar-nav {
+    height: auto !important;
+    min-height: 0 !important;
+  }
+  :scope [data-liuli-nav-grid] {
+    display: grid !important;
+    grid-template-columns: repeat(var(--liuli-nav-cols), minmax(0, 1fr));
+    grid-template-rows: repeat(var(--liuli-nav-rows), 40px);
+    place-items: center;
+    width: 100% !important;
+    height: auto !important;
+    box-sizing: border-box;
+    padding: 4px;
+    overflow: hidden auto !important;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    min-height: 0 !important;
+  }
+  /* Flatten only the native grouping boxes. QQ still owns the original buttons,
+   * including the two different More menus, live unread badges and tooltips. */
+  [data-liuli-nav-grid] :is(.sidebar__upper, .sidebar__lower, .sidebar__nav, .sidebar__menu, .func-menu__item_wrap) {
+    display: contents !important;
+  }
+  [data-liuli-nav-grid] .nav-divider,
+  [data-liuli-nav-grid] .version-tip-button:empty,
+  :scope[data-liuli-bottom-nav='compact'] [data-liuli-nav-slot='extra'] {
+    display: none !important;
+  }
+  [data-liuli-nav-slot] {
+    order: var(--liuli-nav-order) !important;
+    margin: 0 !important;
+    -webkit-app-region: no-drag !important;
+  }
+  [data-liuli-nav-slot='fixed'], .liuli-nav-expand {
+    grid-row: -2;
+  }
+  .liuli-nav-expand {
+    grid-column: -2;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    color: var(--ll-on-glass-2, currentColor);
+    background: transparent;
+    cursor: pointer;
+    -webkit-app-region: no-drag !important;
+  }
+  .liuli-nav-expand:not([hidden]) { display: grid; place-items: center; }
+  .liuli-nav-expand:hover, .liuli-nav-expand[aria-expanded='true'] {
+    background: rgba(var(--ll-brand-rgb, 99, 97, 186), .14);
+    color: var(--ll-brand, currentColor);
+  }
+  .liuli-nav-expand[aria-expanded='true'] svg { transform: rotate(180deg); }
+  .liuli-nav-expand:focus-visible, [data-liuli-nav-slot]:focus-visible {
+    outline: 2px solid var(--ll-brand, currentColor);
+    outline-offset: -2px;
+  }
+}
+.liuli-nav-options button.liuli-lo-reset {
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+}
