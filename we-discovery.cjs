@@ -1,6 +1,7 @@
 'use strict';
 
 const { execFile } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { promisify } = require('node:util');
 const fs = require('node:fs/promises');
 const path = require('node:path').win32;
@@ -115,23 +116,49 @@ function unique(paths) {
   });
 }
 
-function currentSlots(raw) {
+function playlistFiles(items) {
+  if (!Array.isArray(items)) return [];
+  return unique(items.slice(0, 5000).map(v => localPath(typeof v === 'string' ? v : v?.file)));
+}
+
+function namedPlaylists(source) {
+  if (!source || typeof source !== 'object') return [];
+  const lists = [], duplicates = new Map();
+  let remaining = 50000;
+  for (const [slot, row] of Object.entries(source)) {
+    if (lists.length >= 256 || remaining <= 0) break;
+    if (!Array.isArray(row?.items)) continue;
+    const name = typeof row.name === 'string' ? row.name.trim() : '';
+    const token = typeof row.id === 'string' && row.id ? row.id : name || slot;
+    const index = duplicates.get(token) || 0;
+    duplicates.set(token, index + 1);
+    // Track edits and reordering without hashing the playlist's changing contents.
+    const id = createHash('sha256').update(JSON.stringify([token, index])).digest('hex');
+    const files = playlistFiles(row.items.slice(0, remaining));
+    remaining -= Math.min(5000, row.items.length);
+    lists.push({ id, name, files });
+  }
+  return lists;
+}
+
+function profileSettings(raw) {
   let config;
-  try { config = JSON.parse(raw); } catch { return []; }
+  try { config = JSON.parse(raw); } catch { return {}; }
   // Ignore recent history and screensavers. The profile key is installation-
   // specific; some versions put the active profile name at the top level.
   const accounts = Object.values(config || {});
   const profiles = [...accounts.filter(v => typeof v === 'string').map(key => config[key]), config, ...accounts];
   for (const profile of profiles) {
-    const selected = profile?.general?.wallpaperconfig?.selectedwallpapers;
-    if (!selected || typeof selected !== 'object') continue;
-    const slots = Object.entries(selected)
+    const general = profile?.general;
+    const selected = general?.wallpaperconfig?.selectedwallpapers;
+    const slots = Object.entries(selected && typeof selected === 'object' ? selected : {})
       .filter(([, item]) => localPath(item?.file))
       .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))
       .slice(0, MAX_MONITORS).map(([, item]) => item);
-    if (slots.length) return slots;
+    const playlists = namedPlaylists(general?.playlists);
+    if (slots.length || playlists.length) return { slots, playlists };
   }
-  return [];
+  return {};
 }
 
 function createDiscovery({
@@ -177,7 +204,7 @@ function createDiscovery({
     const running = data.running === true && !!root && root === localPath(data.root);
     const configFile = root && path.join(root, 'config.json');
     const mtime = (await info(configFile))?.mtimeMs;
-    const slots = currentSlots(configFile ? await read(configFile, 16 * 1024 * 1024) : '');
+    const { slots = [], playlists = [] } = profileSettings(configFile ? await read(configFile, 16 * 1024 * 1024) : '');
     const valid = (await Promise.all(slots.map(async item => {
       const file = localPath(item.file);
       return await isFile(file) ? { file, items: item.playlist?.items } : null;
@@ -208,22 +235,22 @@ function createDiscovery({
     if (api && monitor <= currentFiles.length) currentFiles[monitor] = api;
     const playlist = [];
     if (Array.isArray(slot?.items)) {
-      const paths = unique(slot.items.slice(0, 4096).map(v => localPath(typeof v === 'string' ? v : v?.file)));
+      const paths = playlistFiles(slot.items);
       for (let i = 0; i < paths.length; i += 32) {
         const batch = paths.slice(i, i + 32);
         const ok = await Promise.all(batch.map(isFile));
         playlist.push(...batch.filter((_, index) => ok[index]));
       }
     }
-    const result = { running, root, workshopRoots, current, source, currentFiles, playlist, monitorCount: currentFiles.length };
+    const result = { running, root, workshopRoots, current, source, currentFiles, playlist, playlists, monitorCount: currentFiles.length };
     last = { result, monitor, needCurrent, configFile, mtime, time: now() };
     return result;
   }
 
-  return async function discover({ monitor = 0, needCurrent = true } = {}) {
+  return async function discover({ monitor = 0, needCurrent = true, refresh = false } = {}) {
     if (!Number.isInteger(monitor) || monitor < 0 || monitor >= MAX_MONITORS) throw new Error('monitor');
     const cached = last;
-    if (cached && cached.monitor === monitor && (cached.needCurrent || !needCurrent) &&
+    if (!refresh && cached && cached.monitor === monitor && (cached.needCurrent || !needCurrent) &&
         now() - cached.time < TTL && (await info(cached.configFile))?.mtimeMs === cached.mtime)
       return cached.result;
     if (pending?.monitor === monitor && (pending.needCurrent || !needCurrent)) return pending.work;

@@ -9,9 +9,19 @@ const MAX_META_BYTES = 1024 * 1024;
 const IMAGE = new Set(['.jpg', '.jpeg', '.gif', '.png', '.webp']);
 const VIDEO = new Set(['.mp4', '.webm']);
 const CACHE_MS = 60 * 1000;
+const MAX_PROJECTS = 5000;
+const THUMBNAIL_LIMIT = 8 * 1024 * 1024;
 const cache = new Map();
 const key = p => process.platform === 'win32' ? p.toLowerCase() : p;
 const ext = p => path.extname(p).toLowerCase();
+
+// Never substitute a private folder name when a project has no display title.
+function displayTitle(value, fallback) {
+  if (typeof value !== 'string') return fallback;
+  const text = value.slice(0, 512).replace(/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\s]+/g, ' ').trim();
+  if (!text || /[\\<>]|(?:^|\s)\.{0,2}\/\S|:\/|\/\S+\.(?:jpg|png|gif|webp|jpeg|mp4|webm|json|pkg)\b|(?:file|https?):/i.test(text)) return fallback;
+  return Array.from(text).slice(0, 96).join('');
+}
 
 function validPart(s) {
   return !!s && !/[<>:"|?*\x00-\x1f\\/]/.test(s) && !/[. ]$/.test(s) &&
@@ -119,7 +129,7 @@ async function project(folder, requested, allowPreset = true) {
     // exists on disk. Some authors choose a different basename.
     const packed = kind === 'scene' && suffix === '.json' ? main.slice(0, -5) + '.pkg' : '';
     if (requested && ![main, packed, manifest, folder].some(p => p && key(p) === key(requested))) return null;
-    let type, asset;
+    let type, asset, present;
     if (preset) {
       const parent = path.join(path.dirname(folder), meta.dependency);
       if (!await project(parent, '', false)) return null;
@@ -130,7 +140,6 @@ async function project(folder, requested, allowPreset = true) {
       if (!asset) return null;
     } else if ((kind === 'web' && ['.htm', '.html'].includes(suffix)) ||
                (kind === 'scene' && ['.pkg', '.json'].includes(suffix))) {
-      let present;
       try { present = await fileStat(folder, main); }
       catch (e) {
         if (e.code !== 'ENOENT' || !packed) return null;
@@ -146,7 +155,17 @@ async function project(folder, requested, allowPreset = true) {
     const id = createHash('sha256').update(JSON.stringify([
       key(file), version.size, version.mtimeMs, version.ctimeMs, thumbnail?.stat.size, thumbnail?.stat.mtimeMs
     ])).digest('hex');
-    return { id, type, file, preview: thumbnail && key(thumbnail.file) !== key(file) ? thumbnail.file : '' };
+    const projectKey = createHash('sha256').update(key(folder)).digest('hex');
+    const preview = thumbnail && key(thumbnail.file) !== key(file) ? thumbnail.file : '';
+    const poster = thumbnail || (type === 'image' ? asset : null);
+    const details = {
+      key: projectKey, title: displayTitle(meta.title, '未命名壁纸 ' + projectKey.slice(0, 6)),
+      kind: preset ? 'preset' : kind, type,
+      hasPreview: !!poster && poster.stat.size <= THUMBNAIL_LIMIT,
+      updated: Math.max(0, Math.trunc(Math.max(stat.mtimeMs, version.mtimeMs, present?.mtimeMs || 0))),
+      size: present?.size ?? version.size
+    };
+    return { id, type, file, preview, details };
   } catch { return null; }
 }
 
@@ -180,64 +199,122 @@ function requestedProjects(info, list) {
   return [...found.values()];
 }
 
-async function collect(entries) {
+async function collect(entries, check) {
   const available = new Map();
   // Bound file descriptors and I/O even for libraries of several thousand items.
-  for (let i = 0; i < entries.length; i += 8) {
+  for (let i = 0; i < entries.length && available.size < MAX_PROJECTS; i += 8) {
+    check?.();
     const batch = entries.slice(i, i + 8);
     const results = await Promise.all(batch.map(item => project(item.folder, item.requested)));
-    results.forEach((result, j) => {
-      if (result) available.set(key(batch[j].folder), batch[j]);
+    results.forEach((item, j) => {
+      if (item && available.size < MAX_PROJECTS)
+        available.set(key(batch[j].folder), { ...batch[j], item });
     });
   }
   return [...available.values()];
 }
 
-async function library(dir) {
+async function library(dir, refresh, check) {
+  const name = key(dir);
   try {
     const st = await directory(dir);
     if (!st) return [];
-    const cached = cache.get(key(dir));
-    if (cached && cached.mtime === st.mtimeMs && Date.now() - cached.at < CACHE_MS) return cached.projects;
-    const projects = fs.readdir(dir, { withFileTypes: true }).then(items => collect(items
+    const cached = cache.get(name);
+    if (!refresh && cached && cached.mtime === st.mtimeMs && Date.now() - cached.at < CACHE_MS)
+      return cached.projects;
+    const items = await fs.readdir(dir, { withFileTypes: true });
+    const projects = await collect(items
       .filter(e => e.isDirectory() && !e.isSymbolicLink() && validPart(e.name))
-      .map(e => ({ folder: path.join(dir, e.name) }))));
-    if (cache.size >= 8) cache.delete(cache.keys().next().value);
-    cache.set(key(dir), { at: Date.now(), mtime: st.mtimeMs, projects });
-    return await projects;
-  } catch { cache.delete(key(dir)); return []; }
+      .map(e => ({ folder: path.join(dir, e.name) })), check);
+    check?.();
+    if (cache.size >= 8 && !cache.has(name)) cache.delete(cache.keys().next().value);
+    cache.set(name, { at: Date.now(), mtime: st.mtimeMs, projects });
+    return projects;
+  } catch {
+    check?.();
+    cache.delete(name);
+    return [];
+  }
 }
 
-async function selectWallpaper(info = {}, { mode = 'current', previous = '', random = Math.random } = {}) {
+async function availableProjects(info, { mode, playlistId, refresh, check }) {
+  if (mode === 'playlist') {
+    const named = playlistId && info.playlists?.find(p => p.id === playlistId);
+    if (playlistId && !named) throw new Error('no-playlist');
+    const list = named ? named.files : info.playlist;
+    return collect(requestedProjects(info, Array.isArray(list) ? list : []), check);
+  }
+  if (mode !== 'library') throw new Error('unsupported');
+  const available = [];
+  for (const dir of roots(info, true)) {
+    check?.();
+    available.push(...await library(dir, refresh, check));
+    if (available.length >= MAX_PROJECTS) break;
+  }
+  return available.slice(0, MAX_PROJECTS);
+}
+
+async function readThumbnail(entry) {
+  const { folder, requested, item } = entry;
+  // Never trust a cached filename after a folder has been edited or replaced.
+  const fresh = await project(folder, requested);
+  if (!fresh?.details.hasPreview || fresh.details.key !== item.details.key) return null;
+  const file = fresh.preview || fresh.file;
+  const stat = await fileStat(folder, file);
+  if (!stat || stat.size > THUMBNAIL_LIMIT || !IMAGE.has(ext(file))) return null;
+  const bytes = await readPart(file, stat, THUMBNAIL_LIMIT);
+  if (!matchesHeader(ext(file), bytes)) return null;
+  return { file, bytes, async unchanged() {
+    const now = await fileStat(folder, file);
+    return now && now.dev === stat.dev && now.ino === stat.ino && now.ctimeMs === stat.ctimeMs &&
+      now.mtimeMs === stat.mtimeMs && now.size === stat.size;
+  } };
+}
+
+async function selectWallpaper(info = {}, options = {}) {
+  const { mode = 'current', previous = '', random = Math.random, projectKey, check } = options;
+  const selected = (item, count) => {
+    const { details, ...result } = item;
+    if (options.includeMetadata || projectKey)
+      Object.assign(result, { projectKey: details.key, title: details.title, kind: details.kind });
+    return { ...result, count };
+  };
   if (mode === 'current') {
     if (!info.current) throw new Error('no-current');
     const [item] = requestedProjects(info, [info.current]);
-    const selected = item && await project(item.folder, item.requested);
-    if (!selected) throw new Error('unsupported');
-    return { ...selected, count: 1 };
+    const value = item && await project(item.folder, item.requested);
+    if (!value) throw new Error('unsupported');
+    return selected(value, 1);
   }
-  let available = [];
-  if (mode === 'library') {
-    for (const dir of roots(info, true)) available = available.concat(await library(dir));
-  } else if (mode === 'playlist') {
-    const list = Array.isArray(info.playlist) ? info.playlist : [];
-    available = await collect(requestedProjects(info, list));
-  } else throw new Error('unsupported');
-
+  const available = await availableProjects(info, options);
   const count = available.length;
+  if (projectKey) {
+    let candidate = available.find(entry => entry.item.details.key === projectKey);
+    // A user mix may include an installed default project from a WE playlist.
+    // Keep defaults out of random library picks while resolving that exact key.
+    if (!candidate && mode === 'library' && localPath(info.root)) {
+      const defaults = path.join(localPath(info.root), 'projects', 'defaultprojects');
+      const items = await library(defaults, options.refresh, check);
+      candidate = items.find(entry => entry.item.details.key === projectKey);
+    }
+    const item = candidate && await project(candidate.folder, candidate.requested);
+    if (!item || item.details.key !== projectKey) throw new Error('no-project');
+    return selected(item, Math.max(1, count));
+  }
   // Always recheck selected files after a cache hit. A recently removed
   // project should not prevent another available wallpaper from being used.
   let invalid = 0, fallback;
   while (available.length) {
+    check?.();
     const index = Math.min(available.length - 1, Math.floor(random() * available.length));
     const candidate = available.splice(index, 1)[0];
     const result = await project(candidate.folder, candidate.requested);
     if (!result) { invalid++; continue; }
-    if (result.id !== previous) return { ...result, count: count - invalid };
+    if (result.id !== previous) return selected(result, count - invalid);
     fallback = result; // Use the previous item only if it is the sole valid one.
   }
-  if (fallback) return { ...fallback, count: count - invalid };
+  if (fallback) return selected(fallback, count - invalid);
   throw new Error(mode === 'playlist' ? 'no-playlist' : 'no-library');
 }
 
-module.exports = { selectWallpaper };
+module.exports = { selectWallpaper, availableProjects, readThumbnail, displayTitle };

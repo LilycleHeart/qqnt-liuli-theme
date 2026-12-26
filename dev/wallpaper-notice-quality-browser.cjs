@@ -365,7 +365,16 @@ async function exerciseLifecycle(browser, results, failures) {
 
 (async () => {
   fs.mkdirSync(output, { recursive: true });
-  const browser = await chromium.launch({ headless: true, ...(process.argv[3] ? { executablePath: process.argv[3] } : {}) });
+  // Windows GPU raster can alternate between two one-level rounding patterns
+  // for identical decoded textures, even across consecutive captures. Pin the
+  // raster backend for pixel comparisons. Set LIULI_WALL_GPU=1 to replay the
+  // platform default without changing the image or performance thresholds.
+  const browser = await chromium.launch({
+    headless: true,
+    ...(process.argv[3] ? { executablePath: process.argv[3] } : {}),
+    args: process.platform === 'win32' && process.env.LIULI_WALL_GPU !== '1'
+      ? ['--disable-gpu-rasterization'] : []
+  });
   const report = [], failures = [], lifecycle = [], perf = [], cancellation = [];
   try {
     if (process.env.LIULI_WALL_LIFECYCLE_ONLY) {

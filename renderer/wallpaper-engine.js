@@ -9,6 +9,7 @@
     'no-current': '没有找到当前壁纸，请先运行 Wallpaper Engine 并选择壁纸',
     'no-playlist': '此显示器没有可用的播放列表，请在小红车中选择列表，或改用本地库',
     'no-library': '没有找到已下载的壁纸，请检查 Steam 创意工坊订阅',
+    'no-project': '项目已移除或无法读取，请刷新壁纸库',
     unsupported: '项目没有可用的图片、视频或预览图',
     format: '无法解码该壁纸',
     size: '壁纸超过大小限制，且没有可用预览图',
@@ -89,7 +90,7 @@
       if (cfg && !save({ ...cfg, auto:false, id:newId(), status:'', selected:'' }) && !save(null))
         refreshUI?.(cfg, reasons.storage);
     }
-    async function update(options, automatic = false) {
+    async function update(options, automatic = false, stillCurrent = () => true) {
       if (hidden || !isUI() || (automatic && (active || options.id !== read()?.id))) return;
       cancel();
       const id = newId();
@@ -97,6 +98,7 @@
       const rev = revision();
       const previous = cfg.rev === rev && (automatic || cfg.mode !== 'current') ? cfg.selected : '';
       const valid = () => active === id && !hidden && isUI() && read()?.id === id;
+      const fresh = () => valid() && stillCurrent() && rev === revision();
       active = id;
       if (!save(cfg)) {
         active = null;
@@ -105,39 +107,43 @@
       }
       let media, ticket, committed = false;
       try {
-        let meta = await host({ action:'open', id, mode:cfg.mode, monitor:cfg.monitor, previous });
+        let meta = await host({ action:'open', id, mode:cfg.mode, monitor:cfg.monitor, previous,
+          projectKey:cfg.projectKey || '', playlistId:cfg.playlistId || '' });
         ticket = meta?.ticket;
-        if (!valid()) return;
+        if (!fresh()) return false;
         if (!meta || meta.error) throw new Error(meta?.error || 'unavailable');
         cfg.source = meta.source;
         cfg.monitorCount = meta.monitorCount;
         cfg.count = meta.count;
         if (meta.unchanged && previous && meta.selected === previous) {
           cfg.status = 'same';
-          return;
+          return true;
         }
         const decode = async item => {
-          const blob = await readMedia(id, item, valid, refreshProgress);
-          if (!valid() || rev !== revision()) throw new Error('stale');
+          const blob = await readMedia(id, item, fresh, refreshProgress);
+          if (!fresh()) throw new Error('stale');
           return prepare(blob, item.type);
         };
         try {
           media = await decode(meta);
         } catch (error) {
-          if (!valid() || rev !== revision() || !meta.hasPreview || meta.type === 'preview') throw error;
+          if (!fresh() || !meta.hasPreview || meta.type === 'preview') throw error;
           meta = await host({action:'preview', id, ticket:meta.ticket});
           if (!meta || meta.error) throw new Error(meta?.error || 'format');
           media = await decode(meta);
         }
-        if (!valid() || rev !== revision()) return;
-        committed = apply(media, meta.type);
+        if (!fresh()) return false;
+        committed = apply(media, meta.type, meta);
         if (!committed) throw new Error('storage');
         cfg.rev = revision();
         cfg.selected = meta.selected;
         cfg.type = meta.type;
         cfg.status = 'ok';
+        return true;
       } catch (error) {
-        cfg.status = Object.hasOwn(reasons, error?.message) ? error.message : 'unavailable';
+        cfg.status = error?.message === 'stale' ? '' :
+          Object.hasOwn(reasons, error?.message) ? error.message : 'unavailable';
+        return false;
       } finally {
         if (media?.videoId && !committed) discard(media.videoId);
         if (active === id) {
@@ -149,7 +155,12 @@
       }
     }
 
-    function mount(parent) {
+    function pick(projectKey, valid) {
+      if (!/^[0-9a-f]{64}$/.test(projectKey)) return false;
+      const cfg = read() || defaults;
+      return update({...cfg,mode:'library',projectKey,playlistId:'',auto:false,selected:''},false,valid);
+    }
+    function mount(parent, browse) {
       const ui = window.LiuliWallpaperUI;
       const block = document.createElement('section');
       block.className = 'liuli-we liuli-wall-card';
@@ -162,6 +173,7 @@
         '<div class="liuli-wall-row liuli-we-display"><div class="liuli-wall-row-label">' +
           ui.icon('monitor', 17) + '<span>显示器</span></div>' +
           '<div class="liuli-we-screens" role="radiogroup" aria-label="小红车显示器"></div></div>' +
+        '<button class="liuli-we-browse" type="button"></button>' +
         '<div class="liuli-wall-row liuli-we-schedule"><div class="liuli-wall-row-label">' +
           ui.icon('clock', 17) + '<span></span></div>' +
           '<div class="liuli-wall-timing">' + ui.intervalMarkup('小红车刷新间隔（分钟）') +
@@ -174,6 +186,7 @@
           '<p>多屏先点「检测」，再选显示器。切换到本地或网络壁纸后会暂停同步。若显示「本地配置」，使用的是小红车最近保存的项目。</p></details>';
       parent.appendChild(block);
       const detect = block.querySelector('.liuli-we-detect');
+      const library = block.querySelector('.liuli-we-browse');
       const badge = block.querySelector('.liuli-we-badge');
       const source = block.querySelector('.liuli-we-modes');
       const screens = block.querySelector('.liuli-we-screens');
@@ -186,6 +199,7 @@
       const refreshSteps = ui.bindStepper(block);
       let detecting = false, detection = 0, screenCount = 1, probe;
       let mode = defaults.mode, monitor = 0;
+      library.onclick = () => browse?.({ mode:mode==='playlist'?'playlist':'library',monitor,playlistId:read()?.playlistId || '' });
 
       function radio(group, value, label, content, select) {
         const b = document.createElement('button');
@@ -277,6 +291,15 @@
         interval.removeAttribute('aria-invalid');
         refreshSteps();
         const follow = mode === 'current';
+        library.hidden = !browse;
+        library.disabled = !!active;
+        const browseText=mode==='playlist'&&current.playlistId&&current.playlistName
+          ? '播放列表 · '+current.playlistName : mode==='playlist'?'浏览并选择播放列表':'浏览小红车壁纸库';
+        library.innerHTML=ui.icon(mode==='playlist'?'queue':'collection',16);
+        const browseLabel=document.createElement('span');
+        browseLabel.textContent=browseText;
+        library.title=browseText;
+        library.append(browseLabel);
         const action = follow ? '立即同步' : '随机换一张';
         ui.button(now, active ? 'close' : follow ? 'sync' : 'shuffle', active ? '取消读取' : action);
         now.classList.toggle('is-cancel', !!active);
@@ -325,7 +348,8 @@
           return;
         }
         const cfg = { ...read(), mode, monitor, minutes, auto:auto.checked, id:newId(),
-          status:'', lastAttempt:Date.now(), monitorCount:screenCount };
+          status:'', lastAttempt:Date.now(), monitorCount:screenCount,projectKey:'',
+          playlistId:mode==='playlist' && read()?.monitor === monitor ? read()?.playlistId||'' : '' };
         if (run) {
           beforeChoose();
           update(cfg);
@@ -369,7 +393,14 @@
       });
       refreshUI(read());
     }
-    return { mount, pause };
+    function usePlaylist(monitor, playlistId, name='') {
+      if (!validMonitor(monitor) || (playlistId && !/^[0-9a-f]{64}$/.test(playlistId))) return false;
+      cancel();
+      const cfg = {...(read() || defaults), mode:'playlist', monitor, id:newId(), playlistId, playlistName:name,
+        projectKey:'',auto:false,selected:'',status:'',lastAttempt:Date.now()};
+      return save(cfg);
+    }
+    return { mount, pause, pick, usePlaylist, read };
   }
   window.LiuliWallpaperEngine = { create };
 })();

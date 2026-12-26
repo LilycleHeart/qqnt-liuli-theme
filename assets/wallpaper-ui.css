@@ -38,7 +38,7 @@ body[data-liuli-dark='1'] .liuli-embedded {
 }
 .liuli-wui-icon { display: inline-block; vertical-align: middle; flex-shrink: 0; pointer-events: none; }
 .liuli-embedded > .liuli-panel__sub { display: none; }
-.liuli-embedded > .liuli-tabs {
+.liuli-embedded .liuli-tabs {
   padding: 4px;
   border-radius: 14px;
   gap: 3px;
@@ -48,7 +48,7 @@ body[data-liuli-dark='1'] .liuli-embedded {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-.liuli-embedded > .liuli-tabs > button {
+.liuli-embedded .liuli-tabs > button {
   display: inline-flex;
   flex: 1 1 0;
   align-items: center;
@@ -62,13 +62,13 @@ body[data-liuli-dark='1'] .liuli-embedded {
   border-radius: 10px;
   color: var(--wp-muted);
 }
-.liuli-embedded > .liuli-tabs > button.is-active {
+.liuli-embedded .liuli-tabs > button.is-active {
   color: var(--wp-accent);
   background: var(--wp-plate);
   box-shadow: 0 1px 4px rgba(var(--ll-shadow-rgb), .09);
   font-weight: 650;
 }
-.liuli-embedded > .liuli-tabs > button:not(.is-active):hover { color: var(--wp-ink); background: var(--wp-tile); }
+.liuli-embedded .liuli-tabs > button:not(.is-active):hover { color: var(--wp-ink); background: var(--wp-tile); }
 .liuli-wallpapers {
   container: wallpaper / inline-size;
   --wp-space: 18px;
@@ -556,7 +556,7 @@ body[data-liuli-dark='1'] .liuli-embedded {
 
 @container liuli-settings (max-width: 510px) {
   .liuli-tabs .liuli-wui-icon { display: none; }
-  .liuli-embedded > .liuli-tabs > button { padding-inline: 2px; }
+  .liuli-embedded .liuli-tabs > button { padding-inline: 2px; }
 }
 @container wallpaper (max-width: 485px) {
   .liuli-wall-card { --wp-space: 14px; border-radius: 15px; }

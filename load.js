@@ -73,6 +73,12 @@ function createMethods(state) {
   const wc = state.wc;
   return {
     selfUid: () => wc.executeJavaScript('window.LiuliQQ.selfUid()'),
+    playbackWatch: args => {
+      if (args?.active !== true) return globalThis.__liuliPlaybackHost?.forget(state);
+      if (!mainWindow(stateUrl(state))) return;
+      const host = (globalThis.__liuliPlaybackHost ??= require('./playback-host.cjs')(require('electron')));
+      host.watch(state, args);
+    },
     wallpaperEngine: args => {
       const url = stateUrl(state);
       if (!eligible(url) || !/^#\/(?:main|setting)(?:[/?]|$)/i.test(new URL(url).hash))
@@ -136,7 +142,7 @@ async function apply(state, generation = state.generation) {
   if (wc.isDestroyed() || generation !== state.generation) return false;
   const url = stateUrl(state);
   if (!activePage(state, url)) return false;
-  const { assets, wallpaper, source } = await loadResources(root);
+  const { assets, wallpaper, source, version } = await loadResources(root);
   if (wc.isDestroyed() || wc.isLoadingMainFrame() || state.generation !== generation) return false;
   if (state.applied || !activePage(state)) return false;
   state.token = '[theme-host:' + randomUUID() + ']';
@@ -146,6 +152,7 @@ async function apply(state, generation = state.generation) {
     wallpaper,
     info: {
       present: true,
+      themeVersion: version,
       host: 'native',
       versions: { ...process.versions, qqnt: app.getVersion() }
     }
@@ -196,8 +203,13 @@ function enqueue(state, generation) {
   return state.ready;
 }
 
+function mainWindow(url) {
+  return eligible(url) && /^#\/main(?:[/?]|$)/i.test(new URL(url).hash);
+}
+
 function onLoad(state) {
   if (state.wc.isDestroyed()) return;
+  globalThis.__liuliPlaybackHost?.forget(state);
   // A fresh document: any previous injection is gone.
   const generation = ++state.generation;
   state.applied = false;
@@ -213,6 +225,7 @@ function onLoad(state) {
 function onRoute(state, _event, url, isMainFrame) {
   if (!isMainFrame || state.wc.isDestroyed()) return;
   const target = typeof url === 'string' && url ? url : stateUrl(state);
+  if (!mainWindow(target)) globalThis.__liuliPlaybackHost?.forget(state);
   if (!state.applied) {
     // The usual case for pre-created windows: attach saw "#/blank", and the
     // real route was entered without a reload.
@@ -255,6 +268,12 @@ function attach(browserWindow) {
   };
   windows.set(wc.id, state);
   wc.on('console-message', details => onConsole(state, details));
+  // did-navigate commits a new main-frame document. Stop the previous
+  // subscription before it can deliver anything to the replacement page.
+  wc.on('did-navigate', () => {
+    globalThis.__liuliPlaybackHost?.forget(state);
+    state.token = '';
+  });
   wc.on('did-finish-load', () => onLoad(state));
   wc.on('did-navigate-in-page', (event, url, isMainFrame) =>
     onRoute(state, event, url, isMainFrame)
@@ -268,6 +287,7 @@ function attach(browserWindow) {
   wc.on('did-stop-loading', onReady);
   browserWindow.on('show', onReady);
   wc.once('destroyed', () => {
+    globalThis.__liuliPlaybackHost?.forget(state);
     browserWindow.removeListener('show', onReady);
     wc.removeListener('did-stop-loading', onReady);
     windows.delete(wc.id);

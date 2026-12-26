@@ -1,0 +1,300 @@
+/* Video rules and source controls share the current QQ theme's derived palette. */
+.liuli-wallpapers select { font: inherit; cursor: pointer; }
+.liuli-wallpapers .liuli-wall-select {
+  display: flex; position: relative; align-items: center; font-size: 13px; min-width: 0;
+}
+.liuli-wallpapers .liuli-wall-select select,
+.liuli-wallpapers .liuli-rule-form input,
+.liuli-wallpapers .liuli-library-input {
+  margin: 0; appearance: none; outline: 0;
+  display: block; min-width: 0; width: 100%; height: 34px;
+  padding: 0 11px; box-sizing: border-box;
+  border: 1px solid var(--wp-line);
+  border-radius: 10px; color: var(--wp-ink); background: var(--wp-tile);
+  font-size: 13px; -webkit-user-select: text; user-select: text;
+}
+.liuli-wall-select > .liuli-wui-icon { position: absolute; right: 9px; color: var(--wp-muted); }
+.liuli-wallpapers .liuli-wall-select select {
+  padding-right: 30px; text-overflow: ellipsis; font-weight: 500;
+}
+.liuli-wall-select option { background-color: var(--ll-app-bg); color: var(--wp-ink); }
+.liuli-wall-select select:hover { border-color: color-mix(in srgb,var(--wp-accent) 50%,transparent); }
+.liuli-wallpapers :is(.liuli-wall-select select:focus-visible,.liuli-rule-form input:focus,.liuli-library-input:focus) {
+  border-color: var(--wp-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb,var(--wp-accent) 15%,transparent);
+}
+.liuli-wallpapers :is(.liuli-rule-form input,.liuli-library-input)[aria-invalid=true] { border-color: var(--ll-danger); }
+.liuli-wallpapers .liuli-playback { padding-block: 0; }
+.liuli-playback > summary { padding: 14px 0; }
+.liuli-playback strong { font-size: 15px; white-space: nowrap; }
+.liuli-playback > summary > svg { margin-left: auto; color: var(--wp-muted); }
+.liuli-playback > summary:hover > svg { color:var(--wp-accent); }
+.liuli-play-state { font-size: 12px; color: var(--wp-muted); line-height: 1.4; }
+.liuli-play-state[data-status="play"] { color:var(--wp-good); }
+.liuli-play-state:is([data-status=pause],[data-status=stop]) { color:var(--wp-accent); }
+.liuli-play-intro, .liuli-play-item, .liuli-app-rule, .liuli-rule-buttons {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.liuli-play-intro {
+  color:var(--wp-muted); font-size:12px; padding:3px 0 7px;
+}
+.liuli-play-intro .liuli-play-action { margin-right:-6px; }
+.liuli-wallpapers .liuli-play-action {
+  display: inline-flex; align-items: center; justify-content:center; gap:6px;
+  background:none; border:0; margin:0; padding:6px;
+  font-size:12px; color:var(--wp-accent); border-radius:8px; white-space:nowrap;
+}
+.liuli-wallpapers .liuli-play-action:hover { background: var(--wp-active); }
+.liuli-play-item { border-top: 1px solid var(--wp-rule); padding: 7px 0; min-height: 50px; font-size: 13px; }
+.liuli-play-item > span { display: inline-flex; gap:8px; align-items:center; font-weight:500; line-height:1.4; }
+.liuli-play-item > span:first-child > svg { color: var(--wp-muted); }
+.liuli-play-item .liuli-wall-select { width: 176px; }
+.liuli-play-rules .liuli-edit-rules { color:var(--wp-accent); font-size:13px; }
+.liuli-play-rules[open] .liuli-edit-rules svg { transform:rotate(180deg); }
+.liuli-play-rules small { color:var(--wp-muted); font-size:12px; }
+.liuli-app-rule { padding:9px 12px; gap:6px; background:var(--wp-tile); margin-bottom:7px; border-radius:10px; }
+.liuli-app-rule > div { min-width:0; margin-right:auto; display:flex; align-items:center; flex-wrap:wrap; gap:2px 10px; }
+.liuli-app-rule strong { font-size:13px; overflow:hidden; text-overflow:ellipsis; }
+.liuli-app-rule span { font-size:12px; color:var(--wp-muted); }
+.liuli-app-rule button:last-child { color:var(--wp-muted); }
+.liuli-app-rule button:last-child:hover { color:var(--ll-danger); }
+.liuli-rule-form {
+  display:grid; margin: 5px 0 0; grid-template-columns: minmax(115px,1fr) 126px 164px auto; gap:7px;
+}
+.liuli-rule-buttons { gap:4px; justify-content:flex-end; }
+.liuli-play-note, .liuli-play-feedback {
+  color:var(--wp-muted); font-size:12px; margin:6px 0 16px; line-height:1.6; overflow-wrap:anywhere;
+}
+.liuli-play-rules p { margin-block:8px; }
+.liuli-play-feedback:empty { display:none; }
+.liuli-play-feedback:not([data-tone=error]) { color:var(--wp-good); margin:4px 0; }
+@container liuli-settings (max-width: 670px) {
+  .liuli-rule-form { grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); }
+  .liuli-rule-form > input,.liuli-rule-buttons { grid-column:1/-1; }
+}
+@container liuli-settings (max-width: 438px) {
+  .liuli-playback > summary { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:1px 9px; }
+  .liuli-playback > summary > :is(.liuli-wall-mark,svg) { grid-row:1/3; }
+  .liuli-playback > summary > svg { grid-column:3; }
+  .liuli-play-state { grid-column:2; }
+  .liuli-play-item .liuli-wall-select { width:142px; }
+  .liuli-play-item .liuli-wall-select select { font-size:12px; padding-left:8px; }
+  .liuli-play-item > span { font-size:12px; gap:6px; }
+  .liuli-play-intro > span { font-size:11px; }
+}
+@container liuli-settings (max-width: 345px) {
+  .liuli-play-item:not(.liuli-play-scroll, summary) { align-items:stretch; flex-direction:column; gap:6px; }
+  .liuli-play-item .liuli-wall-select { width:100%; }
+  .liuli-rule-form { grid-template-columns:1fr; }
+}
+/* Library and queue */
+.liuli-wallpapers .liuli-we-browse {
+  display:flex; align-items:center; justify-content:center; gap:7px; width:100%;
+  border:1px solid var(--wp-line); border-radius:10px; padding:8px;
+  color:var(--wp-accent); background:var(--wp-tile); margin:5px 0 10px;
+  font-weight:550; font-size:13px;
+}
+.liuli-wallpapers .liuli-we-browse:hover { background:var(--wp-active); }
+.liuli-we-browse span { min-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.liuli-wallpapers .liuli-library { padding-block:0; }
+.liuli-library.is-dropping {
+  outline:2px dashed var(--wp-accent); outline-offset:-5px;
+  background:color-mix(in srgb,var(--wp-accent) 12%,var(--wp-plate));
+}
+.liuli-library > summary { padding:14px 0; }
+.liuli-library > summary > strong { font-size:15px; white-space:nowrap; }
+.liuli-shelf-desc { color:var(--wp-muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.liuli-shelf-link { margin-left:auto; color:var(--wp-accent); font-size:12px; font-weight:550; white-space:nowrap; }
+.liuli-library > summary > svg { color:var(--wp-accent); }
+.liuli-shelf-body { min-width:0; }
+.liuli-shelf-nav,.liuli-shelf-commands,.liuli-shelf-tabs,.liuli-shelf-sub,
+.liuli-shelf-search,.liuli-shelf-pages,.liuli-shelf-batch,.liuli-shelf-dialog-actions,
+.liuli-rotation-head,.liuli-rotation-transport,.liuli-shelf-dialog-head {
+  display:flex; gap:8px; align-items:center; min-width:0;
+}
+.liuli-shelf-nav { justify-content:space-between; flex-wrap:wrap; }
+.liuli-shelf-tabs { background:var(--wp-tile); border-radius:12px; padding:3px; gap:2px; }
+.liuli-shelf-commands { gap:4px; flex-wrap:wrap; justify-content:flex-end; }
+.liuli-wallpapers .liuli-shelf-btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px;
+  padding:0 10px; border:0; min-height:32px; min-width:0; margin:0; border-radius:9px;
+  font:inherit; font-size:12px; font-weight:550; line-height:1.4; color:var(--wp-ink);
+  white-space:nowrap; background:var(--wp-tile); -webkit-app-region:no-drag;
+}
+.liuli-wallpapers .liuli-shelf-btn:is(.liuli-shelf-plain,.liuli-shelf-tab) { background:transparent; color:var(--wp-muted); }
+.liuli-wallpapers .liuli-shelf-square { width:32px; height:32px; min-width:32px; padding:0; }
+.liuli-wallpapers .liuli-shelf-btn:hover:not(:disabled),
+.liuli-shelf-btn.liuli-shelf-soft[aria-pressed=true] { color:var(--wp-accent); background:var(--wp-active); }
+.liuli-wallpapers .liuli-shelf-btn.liuli-shelf-primary {
+  background:var(--wp-accent); color:var(--ll-on-brand); font-size:13px; min-height:34px; padding:0 14px;
+}
+.liuli-wallpapers .liuli-shelf-primary:hover:not(:disabled) {
+  background:color-mix(in srgb,var(--wp-accent) 92%,var(--wp-ink)); color:var(--ll-on-brand);
+}
+.liuli-wallpapers .liuli-shelf-btn.liuli-shelf-danger {
+  color:var(--ll-danger); background:color-mix(in srgb,var(--ll-danger) 9%,transparent);
+}
+.liuli-wallpapers .liuli-shelf-btn.liuli-shelf-danger:hover:not(:disabled) {
+  color:var(--ll-danger); background:color-mix(in srgb,var(--ll-danger) 15%,transparent);
+}
+.liuli-wallpapers .liuli-shelf-tab[aria-pressed=true] {
+  background:var(--wp-plate); color:var(--wp-accent);
+  box-shadow:0 1px 3px rgba(var(--ll-shadow-rgb),.10);
+}
+.liuli-wallpapers .liuli-shelf-btn:is(.liuli-shelf-save,.liuli-shelf-star) {
+  position:absolute; z-index:1; color:white; background:rgba(17,24,37,.46);
+  border:1px solid rgba(255,255,255,.3); border-radius:50%;
+}
+.liuli-wallpapers .liuli-shelf-save { right:52px; bottom:10px; }
+.liuli-wall-current:is(.is-editing,.is-empty) .liuli-shelf-save { display:none; }
+.liuli-wallpapers .liuli-shelf-btn:is(.liuli-shelf-save,.liuli-shelf-star):hover {
+  background:rgba(17,24,37,.75); color:white;
+}
+.liuli-wallpapers :is(.liuli-shelf-save,.liuli-shelf-star)[aria-pressed=true] svg { fill:#ff8796; color:#ff8796; }
+.liuli-shelf-dialog [aria-pressed=true] svg { fill:currentColor; }
+.liuli-shelf-sub { margin:12px 0; }
+.liuli-shelf-sub .liuli-wall-select:first-child { flex:1; }
+.liuli-shelf-sub .liuli-wall-select:nth-child(2) { flex:0 0 118px; }
+.liuli-shelf-tools { display:grid; gap:6px; align-items:center; margin:12px 0; grid-template-columns:minmax(80px,1fr) 112px 114px 32px auto; }
+.liuli-shelf-tools .liuli-shelf-soft { min-height:34px; }
+.liuli-shelf-search { position:relative; }
+.liuli-shelf-search > svg { color:var(--wp-muted); position:absolute; left:10px; }
+.liuli-shelf-search .liuli-library-input { padding-left:33px; }
+.liuli-library-input::placeholder,.liuli-rule-form input::placeholder { color:var(--wp-muted); }
+.liuli-shelf-grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fill,minmax(138px,1fr)); }
+.liuli-media-item { min-width:0; position:relative; }
+.liuli-media-item.is-over .liuli-tile-open { outline: 2px dashed var(--wp-accent); outline-offset:2px; }
+.liuli-media-item.is-dragging { opacity:.55; }
+.liuli-wallpapers .liuli-tile-open {
+  display:grid; padding:0; margin:0; gap:0; width:100%; min-width:0; grid-template-columns:minmax(0,1fr);
+  text-align:left; position:relative; border:0; background:var(--wp-tile); color:var(--wp-ink); border-radius:12px;
+}
+.liuli-shelf-art {
+  display:grid; place-items:center; border-radius:12px; min-width:0; overflow:hidden;
+  background:linear-gradient(155deg,var(--wp-active),var(--wp-tile)); color:var(--wp-muted);
+}
+.liuli-tile-open .liuli-shelf-art { width:100%; aspect-ratio:16/10; border-radius:12px 12px 3px 3px; }
+.liuli-shelf-art img { width:100%; height:100%; object-fit:cover; pointer-events:none; display:block; min-height:0; }
+.liuli-tile-title { min-width:0; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; padding:9px 10px; font-size:12px; font-weight:550; line-height:18px; }
+.liuli-tile-type {
+  padding:3px 6px; line-height:1.2; border-radius:6px; font-size:11px; font-weight:500;
+  color:white; background:rgba(12,19,27,.62); position:absolute; bottom:43px; left:7px;
+}
+.liuli-media-item:is(.is-current,.is-selected) .liuli-tile-open {
+  box-shadow:0 0 0 2px var(--wp-accent); color:var(--wp-accent); background:var(--wp-active);
+}
+.liuli-media-item.is-current:not(.is-selected) .liuli-tile-title::before {
+  display:inline-block; content:''; width:6px; height:6px; margin-right:6px; border-radius:50%; background:var(--wp-accent); vertical-align:2px;
+}
+.liuli-wallpapers .liuli-shelf-star,.liuli-tile-mark {
+  top:7px; right:7px; width:27px; min-width:27px; min-height:27px; height:27px;
+}
+.liuli-media-item .liuli-shelf-star svg { width:15px; height:15px; }
+.liuli-tile-mark {
+  position:absolute; pointer-events:none; display:grid; place-items:center;
+  color:transparent; background:rgba(12,19,27,.35); border:1px solid rgba(255,255,255,.75); border-radius:8px;
+}
+.liuli-media-item.is-selected .liuli-tile-mark { background:var(--wp-accent); border-color:var(--wp-accent); color:var(--ll-on-brand); }
+.liuli-tile-move { display:flex; position:absolute; bottom:41px; right:6px; padding:1px; background:var(--wp-plate); border-radius:8px; }
+.liuli-wallpapers .liuli-tile-move button { min-width:24px; min-height:24px; height:24px; width:24px; padding:3px; }
+.liuli-wallpapers .liuli-tile-move svg { width:14px; height:14px; }
+@media (hover:hover) {
+  .liuli-media-item:not(:hover,:focus-within) .liuli-tile-move { opacity:0; pointer-events:none; }
+  .liuli-tile-open:hover { box-shadow:0 0 0 1px var(--wp-line); color:var(--wp-accent); }
+}
+.liuli-shelf-grid[data-view=list] { grid-template-columns:minmax(0,1fr); gap:6px; }
+.liuli-shelf-grid[data-view=list] .liuli-tile-open {
+  padding:7px 47px 7px 7px; grid-template-columns:78px minmax(0,1fr); grid-template-rows:1fr 1fr;
+  column-gap:11px; align-items:center; height:66px;
+}
+.liuli-shelf-grid[data-view=list] .liuli-shelf-art { border-radius:7px; grid-row:1/3; height:52px; }
+.liuli-shelf-grid[data-view=list] .liuli-tile-type {
+  position:static; padding:0; color:var(--wp-muted); background:none;
+}
+.liuli-shelf-grid[data-view=list] .liuli-tile-title { padding:0; font-size:13px; }
+.liuli-shelf-grid[data-view=list] :is(.liuli-shelf-star,.liuli-tile-mark) { top:19px; right:11px; }
+.liuli-shelf-grid[data-view=list] .liuli-shelf-star {
+  color:var(--wp-muted); background:var(--wp-tile); border-color:var(--wp-line);
+}
+.liuli-shelf-grid[data-view=list] .liuli-tile-move { bottom:7px; right:46px; }
+.liuli-shelf-batch { flex-wrap:wrap; background:var(--wp-active); margin-bottom:12px; border-radius:10px; padding:6px 9px; }
+.liuli-shelf-count { color:var(--wp-muted); font-size:12px; margin-right:auto; }
+.liuli-shelf-pages { margin-top:10px; justify-content:flex-end; gap:5px; }
+.liuli-shelf-pages .liuli-wall-select { width:104px; }
+.liuli-shelf-pages .liuli-wall-select select { background:transparent; height:30px; border:none; text-align:center; }
+.liuli-shelf-message:not(:empty), .liuli-shelf-error:not(:empty) { color:var(--wp-good); overflow-wrap:anywhere; font-size:12px; line-height:1.6; padding:7px 0; }
+.liuli-shelf-message[data-tone=error],.liuli-shelf-error:not(:empty) { color:var(--ll-danger); }
+.liuli-shelf-empty {
+  display:flex; grid-column:1/-1; align-items:center; justify-content:center; flex-direction:column;
+  border:1px dashed var(--wp-line); border-radius:13px; color:var(--wp-muted); margin-top:8px;
+  font-size:13px; padding:19px 10px; line-height:1.65; text-align:center; gap:7px;
+}
+.liuli-shelf-empty > svg { color:var(--wp-accent); }
+.liuli-rotation { padding:14px 0 6px; margin-top:14px; border-top:1px solid var(--wp-rule); }
+.liuli-rotation-head { min-height:25px; margin-bottom:9px; flex-wrap:wrap; }
+.liuli-rotation-notice { color:var(--wp-muted); font-size:12px; margin-right:auto; }
+.liuli-rotation-selectors { display:grid; grid-template-columns:minmax(0,1fr) 138px auto; gap:8px; }
+.liuli-rotation-transport { gap:4px; }
+.liuli-rotation .liuli-play-item { border:none; margin-top:4px; }
+.liuli-shelf-dialog {
+  box-sizing:border-box; width:min(448px,calc(100% - 32px)); max-height:calc(100% - 32px);
+  padding:20px; margin:auto; border:1px solid var(--wp-line); border-radius:18px;
+  background:var(--ll-app-bg); color:var(--wp-ink); box-shadow:0 12px 42px rgba(var(--ll-shadow-rgb),.24);
+  overflow:auto; -webkit-app-region:no-drag;
+}
+.liuli-shelf-dialog::backdrop { background:rgba(13,19,29,.4); backdrop-filter:blur(7px); }
+.liuli-shelf-dialog-head { justify-content:space-between; margin:0 0 13px; }
+.liuli-shelf-dialog h3,.liuli-shelf-dialog p { margin:0; overflow-wrap:anywhere; }
+.liuli-shelf-dialog h3 { font-size:16px; line-height:1.45; }
+.liuli-shelf-dialog .liuli-shelf-name { font-size:15px; margin-top:12px; }
+.liuli-shelf-copy { color:var(--wp-muted); font-size:12px; line-height:1.7; }
+.liuli-shelf-dialog .liuli-shelf-preview { grid-template-columns:minmax(0,1fr); width:100%; aspect-ratio:16/9; }
+.liuli-shelf-preview :is(img,video) { width:100%; height:100%; min-height:0; object-fit:contain; }
+.liuli-shelf-dialog-actions { flex-wrap:wrap; justify-content:flex-end; margin-top:16px; gap:7px; }
+.liuli-shelf-edit { display:flex; gap:9px; }
+.liuli-shelf-list-options { display:grid; gap:6px; max-height:232px; overflow:auto; margin:0 0 10px; }
+.liuli-shelf-list-options .liuli-shelf-btn { justify-content:flex-start; overflow:hidden; text-overflow:ellipsis; }
+.liuli-shelf-list-options small { margin-left:auto; color:var(--wp-muted); flex-shrink:0; }
+.liuli-shelf-list-options button span { overflow:hidden; text-overflow:ellipsis; }
+@container liuli-settings (max-width: 610px) {
+  .liuli-shelf-tabs { flex:1 0 100%; }
+  .liuli-shelf-tabs .liuli-shelf-tab { flex:1 0 auto; padding:0 5px; }
+  .liuli-shelf-commands { margin-left:auto; }
+  .liuli-shelf-commands:empty { display:none; }
+  .liuli-shelf-grid { grid-template-columns:repeat(auto-fill,minmax(116px,1fr)); gap:10px; }
+  .liuli-shelf-tools { grid-template-columns:minmax(0,1fr) minmax(0,1fr) 31px auto; }
+  .liuli-shelf-search { grid-column:1/-1; }
+  .liuli-shelf-sub { flex-wrap:wrap; }
+  .liuli-shelf-sub .liuli-wall-select:first-child { flex:1 1 145px; }
+}
+@container liuli-settings (max-width: 482px) {
+  .liuli-library > summary { display:grid; grid-template-columns:34px minmax(0,1fr) auto auto; gap:2px 8px; }
+  .liuli-library > summary > :is(.liuli-wall-mark,svg,.liuli-shelf-link) { grid-row:1/3; }
+  .liuli-library > summary > svg { grid-column:4; }
+  .liuli-library .liuli-shelf-link { grid-column:3; }
+  .liuli-shelf-desc { grid-column:2; }
+  .liuli-shelf-tabs { flex:1 0 100%; }
+  .liuli-shelf-nav { gap:7px; justify-content:flex-end; }
+  .liuli-shelf-tabs .liuli-shelf-tab svg { display:none; }
+  .liuli-rotation-selectors { grid-template-columns:1fr auto; }
+  .liuli-rotation-selectors > :first-child { grid-column:1/-1; }
+  .liuli-shelf-tools { grid-template-columns:minmax(0,1fr) minmax(0,1fr) 31px auto; }
+  .liuli-shelf-tools .liuli-wall-select select { font-size:12px; padding-left:6px; padding-right:17px; }
+  .liuli-shelf-tools .liuli-wall-select svg { right:3px; width:12px; }
+}
+@container liuli-settings (max-width: 328px) {
+  .liuli-play-intro { gap:2px; }
+  .liuli-play-intro .liuli-play-action { padding-inline:2px; }
+  .liuli-shelf-nav .liuli-shelf-commands:empty { display:none; }
+  .liuli-shelf-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+  .liuli-shelf-tools { grid-template-columns:minmax(0,1fr) minmax(0,1fr) 34px; }
+  .liuli-shelf-tools .liuli-shelf-search { grid-column:1/3; }
+  .liuli-shelf-tools .liuli-wall-select { grid-row:2; }
+  .liuli-shelf-tools .liuli-shelf-plain { grid-column:3; grid-row:2; }
+  .liuli-shelf-tools .liuli-shelf-soft { font-size:0; gap:0; padding:0; }
+  .liuli-shelf-tools .liuli-shelf-soft[aria-pressed=true] { outline:1px solid var(--wp-accent); }
+  .liuli-shelf-nav .liuli-shelf-commands { justify-content:flex-start; margin:0; }
+  .liuli-shelf-dialog { padding:14px; }
+  .liuli-tile-title { padding-inline:7px; }
+  .liuli-shelf-tab { font-size:11px; }
+}

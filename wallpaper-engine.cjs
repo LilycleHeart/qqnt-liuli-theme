@@ -6,12 +6,13 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { constants } = require('node:fs');
+const { createCatalog, isKey } = require('./we-catalog.cjs');
 const CHUNK = 768 * 1024; // divisible by 3, so base64 chunks can be joined
 const IMAGE_LIMIT = 16 * 1024 * 1024;
 const VIDEO_LIMIT = 100 * 1024 * 1024;
 const STORAGE_QUERY = "localStorage.getItem('liuli-dsh-wallpaper-engine')";
 const knownErrors = new Set([
-  'no-current', 'no-playlist', 'no-library', 'unsupported', 'size', 'format', 'stale', 'timeout'
+  'no-current', 'no-playlist', 'no-library', 'no-project', 'unsupported', 'size', 'format', 'stale', 'timeout'
 ]);
 const isId = value => typeof value === 'string' && /^[\w-]{1,128}$/.test(value);
 const isMonitor = value => Number.isInteger(value) && value >= 0 && value <= 31;
@@ -49,11 +50,11 @@ async function begin(job, type, file) {
       file.slice(2).includes(':') || file.split(/[\\/]/).includes('..')) throw new Error('unsupported');
   // The project may have been changed or removed since library enumeration.
   const original = await fs.lstat(file, { bigint: true });
-  if (!original.isFile() || path.relative(file, await fs.realpath(file))) throw new Error('unsupported');
+  if (!original.isFile() || original.nlink !== 1n || path.relative(file, await fs.realpath(file))) throw new Error('unsupported');
   const stream = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await stream.stat({ bigint: true });
-    if (!stat.isFile() || original.dev !== stat.dev || original.ino !== stat.ino) throw new Error('unsupported');
+    if (!stat.isFile() || stat.nlink !== 1n || original.dev !== stat.dev || original.ino !== stat.ino) throw new Error('unsupported');
     const video = type === 'video';
     if (stat.size > (video ? VIDEO_LIMIT : IMAGE_LIMIT)) throw new Error('size');
     const head = Buffer.alloc(12);
@@ -97,10 +98,12 @@ async function next(job) {
 module.exports = function createEngine({
   discover = require('./we-discovery.cjs').createDiscovery(),
   select = require('./we-library.cjs').selectWallpaper,
+  nativeImage,
   timeout = 45000
 } = {}) {
   const transfers = new Map();
   const probes = new Map();
+  const catalog = createCatalog({ discover, nativeImage, timeout });
 
   function finish(job, reason = 'stale') {
     if (job.reason) return;
@@ -128,24 +131,33 @@ module.exports = function createEngine({
     };
   }
 
-  async function open(job, { id, mode, monitor, previous }) {
+  async function open(job, { id, mode, monitor, previous, projectKey, playlistId }) {
     async function verify() {
       check(job);
       const raw = await job.wc.executeJavaScript(STORAGE_QUERY);
       let cfg;
       try { cfg = JSON.parse(raw); } catch (_) {}
-      if (cfg?.id !== id || cfg.mode !== mode || cfg.monitor !== monitor) throw new Error('stale');
+      if (cfg?.id !== id || cfg.mode !== mode || cfg.monitor !== monitor ||
+          (cfg.projectKey || '') !== (projectKey || '') ||
+          (cfg.playlistId || '') !== (playlistId || '')) throw new Error('stale');
       check(job);
     }
     await verify();
     const info = await discover({ monitor, needCurrent: mode === 'current' });
     check(job);
-    const item = await select(info, { mode, previous });
+    const item = await select(info, { mode, previous, projectKey, playlistId,
+      includeMetadata: true, check: () => check(job) });
+    if (projectKey && item?.projectKey !== projectKey) throw new Error('no-project');
     if (!isId(item?.id) || !['image', 'video', 'preview'].includes(item.type)) throw new Error('unsupported');
     await verify();
     job.meta = { selected: item.id, source: source(info),
       monitorCount: count(info.monitorCount), count: count(item.count) };
-    if (mode === 'current' && item.id === previous) return { ...job.meta, unchanged: true };
+    if (isKey(item.projectKey)) {
+      job.meta.projectKey = item.projectKey;
+      job.meta.title = item.title;
+      job.meta.kind = item.kind;
+    }
+    if ((mode === 'current' || projectKey) && item.id === previous) return { ...job.meta, unchanged: true };
     job.preview = item.preview && item.preview !== item.file ? item.preview : null;
     try {
       return await begin(job, item.type, item.file);
@@ -156,13 +168,17 @@ module.exports = function createEngine({
   }
 
   return async function handle(wc, args) {
-    const { action, id, mode, monitor, previous, ticket } = args || {};
+    const { action, id, mode, monitor, previous, ticket, projectKey, playlistId } = args || {};
     if (!wc || wc.isDestroyed()) return { error: 'stale' };
+    if (action === 'list' || action === 'thumbnail' || action === 'cancel') return catalog(wc, args);
     let job;
     if (action === 'detect' || action === 'open') {
       if (!isMonitor(monitor)) return { error: 'invalid' };
       if (action === 'open' && (!isId(id) || !['current', 'playlist', 'library'].includes(mode) ||
-          (previous != null && previous !== '' && !isId(previous)))) return { error: 'invalid' };
+          (previous != null && previous !== '' && !isId(previous)) ||
+          (projectKey != null && projectKey !== '' && (mode === 'current' || !isKey(projectKey))) ||
+          (playlistId != null && playlistId !== '' && (mode !== 'playlist' || !isKey(playlistId)))))
+        return { error: 'invalid' };
       const pool = action === 'detect' ? probes : transfers;
       if (pool.has(wc) || pool.size >= 4) return { error: 'busy' };
       job = start(wc, pool, id);

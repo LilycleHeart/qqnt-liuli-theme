@@ -11,10 +11,11 @@
     '.chat-msg-area, .chat-msg-area :is(#ml-root, .ml-root, .chat-msg-area__vlist, .ml-list, .q-scroll-view)';
   const listeners = new AbortController();
   const { signal } = listeners;
+  const policy = window.LiuliPlayback;
+  let watching = false;
   let layer = null;
   let objectUrl = '';
-  let activeId = '';
-  let serial = 0;
+  let source = null;
   let current = null;
   let pageSuspended = false;
   let scrollPausedUntil = 0;
@@ -104,13 +105,27 @@
     if (typeof id !== 'string' || !id) return;
     await transact('readwrite', store => store.delete(id));
   }
+  async function readBlob(id) {
+    if (typeof id !== 'string' || !id) return null;
+    const blob = await transact('readonly', store => store.get(id));
+    return blob instanceof Blob ? blob : null;
+  }
   async function clearAll() {
-    current = null;
-    dispose();
+    clear();
     await transact('readwrite', store => store.clear());
   }
-  function dispose() {
-    serial++;
+  function watch(enabled) {
+    if (watching === enabled) return;
+    watching = enabled;
+    policy?.setActive(enabled);
+  }
+  function clear() {
+    current = null;
+    watch(false);
+    unload();
+  }
+  function unload() {
+    source = null;
     clearScrollPause();
     if (layer) {
       document.removeEventListener('scroll', onContentScroll, true);
@@ -121,61 +136,91 @@
       layer.remove();
       if (host && host.id === 'liuli-video-layer') host.remove();
       layer = null;
+      document.body.removeAttribute('data-liuli-video-wallpaper');
     }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = '';
-    activeId = '';
-    document.body.removeAttribute('data-liuli-video-wallpaper');
   }
   function clearScrollPause() {
     clearTimeout(scrollTimer);
     scrollTimer = 0;
     scrollPausedUntil = 0;
   }
-  function playbackBlocked() {
-    return pageSuspended || document.hidden || reduced.matches || window.__liuliBackgroundPerformance?.suspended;
+  function eligible() {
+    return !signal.aborted && !pageSuspended && !reduced.matches &&
+      document.body.dataset.liuliScope === 'main' && document.body.dataset.liuliSuspended !== '1' &&
+      current?.kind === 'video' && !!current.videoId;
   }
-  function playback() {
-    if (!layer) return;
-    if (playbackBlocked()) {
+  function decision() {
+    return policy?.decision() ?? {
+      action: document.hidden || window.__liuliBackgroundPerformance?.suspended ? 'pause' : 'play',
+      scroll: true
+    };
+  }
+  function playback(rule) {
+    if (!rule.scroll && scrollPausedUntil) clearScrollPause();
+    if (rule.action !== 'play') {
       if (!layer.paused) layer.pause();
       return;
     }
     if (scrollPausedUntil > performance.now()) return;
     if (scrollPausedUntil) clearScrollPause();
-    if (layer.paused && current?.kind === 'video' && current.videoId === activeId) {
+    if (layer.paused) {
       layer.play().catch(() => { /* 自动播放被拒绝时保留首帧，用户操作后重试。 */ });
     }
   }
   function onContentScroll(event) {
-    if (!event.isTrusted || !event.target.matches?.(CONTENT_SCROLLERS) || playbackBlocked()) return;
+    if (!event.isTrusted || !event.target.matches?.(CONTENT_SCROLLERS) || !eligible()) return;
+    const rule = decision();
+    if (!rule.scroll || rule.action !== 'play') return;
     if (!scrollPausedUntil && layer.paused) return;
     scrollPausedUntil = performance.now() + SCROLL_IDLE_MS;
     if (!layer.paused) layer.pause();
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(() => {
       clearScrollPause();
-      playback();
+      syncPlayback();
     }, SCROLL_IDLE_MS);
   }
-  async function apply(state) {
-    current = state;
-    const main = document.body.dataset.liuliScope === 'main';
-    if (pageSuspended || !main || !state || state.kind !== 'video' || !state.videoId || reduced.matches) {
-      dispose();
+  function updateFit() {
+    const fit = current.fit === 'stretch' ? 'fill' : current.fit === 'contain' ? 'contain' : 'cover';
+    if (layer.style.objectFit !== fit) layer.style.objectFit = fit;
+    const speed = Number.isFinite(current.speed) && current.speed >= 0.5 && current.speed <= 2 ? current.speed : 1;
+    if (layer.defaultPlaybackRate !== speed) layer.defaultPlaybackRate = speed;
+    if (layer.playbackRate !== speed) layer.playbackRate = speed;
+  }
+  async function reconcile(explicit = false) {
+    const enabled = eligible();
+    watch(enabled);
+    if (!enabled) return unload();
+    if (source && source.id !== current.videoId) unload();
+    const rule = decision();
+    if (rule.action === 'stop') {
+      // Keep listening for the resume condition. An in-flight read checks
+      // the latest rule on completion, so a quick resume can share it.
+      if (layer || (source && !source.pending)) unload();
       return;
     }
-    if (layer && activeId === state.videoId) {
-      layer.style.objectFit = state.fit === 'stretch' ? 'fill' : state.fit === 'contain' ? 'contain' : 'cover';
-      playback();
+    if (layer) {
+      updateFit();
+      playback(rule);
       return;
     }
-    dispose();
-    const ticket = serial;
-    const id = state.videoId;
-    const blob = await transact('readonly', store => store.get(id));
-    if (ticket !== serial) return;
-    if (!(blob instanceof Blob)) throw new Error('视频文件已丢失，请重新选择壁纸');
+    // No first-frame decode while paused. Only a new apply may retry a failed
+    // read, never each pointer event or background-policy notification.
+    if (policy && rule.action === 'pause') return;
+    if (source?.pending) return explicit ? source.pending : undefined;
+    if (source && !explicit) return;
+    const request = source = { id: current.videoId };
+    request.pending = mount(request);
+    try { await request.pending; } finally { request.pending = null; }
+  }
+  async function mount(request) {
+    const blob = await readBlob(request.id);
+    if (request !== source) return;
+    const rule = decision();
+    if (!eligible() || rule.action === 'stop') return unload();
+    if (!blob) throw new Error('视频文件已丢失，请重新选择壁纸');
     const app = document.getElementById('app');
     if (!app) return;
     const host = document.createElement('div');
@@ -190,12 +235,11 @@
     video.loop = true;
     video.playsInline = true;
     video.preload = 'auto';
-    video.poster = state.src || '';
-    video.style.objectFit = state.fit === 'stretch' ? 'fill' : state.fit === 'contain' ? 'contain' : 'cover';
+    video.poster = current.src || '';
     objectUrl = URL.createObjectURL(blob);
     video.src = objectUrl;
     layer = video;
-    activeId = id;
+    updateFit();
     // 播放失败仍用现有的图片壁纸层作为首帧兜底，不留下空白。
     video.addEventListener('playing', () => {
       if (layer === video) document.body.setAttribute('data-liuli-video-wallpaper', '');
@@ -206,28 +250,39 @@
     host.appendChild(video);
     app.prepend(host);
     document.addEventListener('scroll', onContentScroll, { capture: true, passive: true, signal });
-    playback();
+    playback(rule);
   }
-  document.addEventListener('visibilitychange', playback, { signal });
-  document.addEventListener('pointerdown', playback, { passive: true, signal });
-  reduced.addEventListener('change', () => apply(current).catch(console.warn), { signal });
+  function apply(state) {
+    if (signal.aborted) return Promise.resolve();
+    current = state;
+    return reconcile(true);
+  }
+  function syncPlayback() {
+    if (current?.kind === 'video' && !signal.aborted) reconcile().catch(console.warn);
+  }
+  const release = policy?.subscribe(syncPlayback);
+  document.addEventListener('visibilitychange', syncPlayback, { signal });
+  document.addEventListener('pointerdown', syncPlayback, { passive: true, signal });
+  reduced.addEventListener('change', syncPlayback, { signal });
+  window.addEventListener('liuli-scope', syncPlayback, { signal });
   window.addEventListener('pagehide', () => {
     pageSuspended = true;
-    dispose();
+    syncPlayback();
   }, { signal });
   // BFCache 会保留 JS 和当前配置，但 pagehide 已释放 Blob URL；恢复时要重建媒体层。
   window.addEventListener('pageshow', () => {
     pageSuspended = false;
-    apply(current).catch(console.warn);
+    syncPlayback();
   }, { signal });
   const api = {
-    importFile, remove, clearAll, apply,
+    importFile, readBlob, remove, clearAll, apply,
     ownsVideo: video => layer === video,
-    syncPlayback: playback,
-    clear() { current = null; dispose(); },
+    syncPlayback, clear,
     dispose() {
+      if (signal.aborted) return;
       listeners.abort();
-      api.clear();
+      release?.();
+      clear();
       if (window.LiuliVideoWallpaper === api) delete window.LiuliVideoWallpaper;
     }
   };

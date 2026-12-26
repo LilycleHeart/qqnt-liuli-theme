@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.argv[2] || 'playwright');
 const createEngine = require('../wallpaper-engine.cjs');
+const { webm } = require('./video-policy-browser.cjs');
 const loadResources = require('../resources.cjs');
 const prefs = 'liuli-dsh-wallpaper-engine';
 const wallpaper = 'liuli-dsh-wallpaper';
@@ -26,25 +27,13 @@ async function fixtureMedia(page, dir) {
       return c.toDataURL('image/png').split(',')[1];
     }
     const red = image('red'), blue = image('blue'), green = image('green');
-    const stream = c.captureStream(12);
-    const recorder = new MediaRecorder(stream, {mimeType:'video/webm;codecs=vp8'});
-    const parts = [];
-    recorder.ondataavailable = e => parts.push(e.data);
-    const recorded = new Promise(resolve => { recorder.onstop = resolve; });
-    recorder.start();
-    for (let i = 0; i < 6; i++) {
-      image(i % 2 ? 'teal' : 'orange');
-      await new Promise(resolve => setTimeout(resolve, 85));
-    }
-    recorder.stop();
-    await recorded;
-    stream.getTracks().forEach(t => t.stop());
-    const movie = Array.from(new Uint8Array(await new Blob(parts).arrayBuffer()));
-    return {red, blue, green, movie};
+    return {red, blue, green};
   });
   for (const name of ['red', 'blue', 'green'])
     await fs.writeFile(path.join(dir, name + '.png'), Buffer.from(samples[name], 'base64'));
-  await fs.writeFile(path.join(dir, 'movie.webm'), Buffer.from(samples.movie));
+  // Keep actual decoding, independent of whether a background canvas
+  // produced any frames during test setup.
+  await fs.writeFile(path.join(dir, 'movie.webm'), Buffer.from(webm,'base64'));
   await fs.writeFile(path.join(dir, 'bad.mp4'), Buffer.from('00000018667479706d70343200000000', 'hex'));
   return samples;
 }

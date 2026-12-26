@@ -18,8 +18,18 @@ const SCRIPTS = [
   // 置顶会话分组（#55）：必须排在 index.js 之前，index 启动时就会调
   // window.__liuliPinGroups.apply。
   'renderer/pin-groups.js',
+  'renderer/playback-policy.js',
+  'renderer/playback.js',
   'renderer/video-wallpaper.js',
+  'renderer/wallpaper-store.js',
+  'renderer/wallpaper-lists.js',
+  'renderer/wallpaper-catalog.js',
+  'renderer/wallpaper-rotation.js',
   'renderer/wallpaper-ui.js',
+  'renderer/playback-ui.js',
+  'renderer/wallpaper-tuning.js',
+  'renderer/wallpaper-library.js',
+  'renderer/settings-ui.js',
   'renderer/remote-wallpaper.js',
   'renderer/wallpaper-engine.js',
   'renderer/background-performance.js',
@@ -68,6 +78,7 @@ async function refresh(root, state) {
   }
   const wallpaper = files.get('assets/wallpaper.jpg')?.bytes;
   state.snapshot = {
+    version: require('./snowlora-plugin.json').version,
     assets: inventory,
     wallpaper: wallpaper ? 'data:image/jpeg;base64,' + wallpaper.toString('base64') : '',
     source: SCRIPTS.map(name => files.get(name).bytes.toString('utf8')).join('\n')

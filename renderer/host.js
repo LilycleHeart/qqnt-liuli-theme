@@ -21,6 +21,7 @@
       return assets[name] || { name, fetchOk: false, status: 404, bytes: 0, text: '' };
     },
     selfUid: () => request('selfUid'),
+    playbackWatch: options => send(token + JSON.stringify({ id: 0, method: 'playbackWatch', argument: options })),
     remoteWallpaper: (id, cancel = false) => request('remoteWallpaper', { id, cancel }),
     wallpaperEngine: options => request('wallpaperEngine', options),
     openExternal: url => request('openExternal', url),

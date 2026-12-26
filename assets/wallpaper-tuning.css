@@ -1,0 +1,174 @@
+/* Per-wallpaper adjustments sit under the current preview. The live effect
+   has its own short stylesheet so other QQ windows do not need panel CSS. */
+.liuli-wall-tuning {
+  grid-column: 1 / -1;
+  min-width: 0;
+  border-top: 1px solid var(--wp-rule);
+  padding: 10px 3px 0;
+  color: var(--wp-ink);
+}
+.liuli-wall-current.is-editing .liuli-wall-tuning { display: none; }
+.liuli-wall-tuning > summary,
+.liuli-tune-row > span,
+.liuli-tune-row > label,
+.liuli-tune-footer,
+.liuli-tune-footer > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.liuli-wall-tuning > summary {
+  gap: 9px;
+  min-height: 28px;
+  border-radius: 6px;
+}
+.liuli-wall-tuning > summary > :first-child,
+.liuli-wall-tuning > summary:hover,
+.liuli-wall-tuning.has-changes .liuli-tune-summary { color: var(--wp-accent); }
+.liuli-wall-tuning > summary strong { font-weight: 600; }
+.liuli-tune-summary {
+  margin-left: auto;
+  color: var(--wp-muted);
+  font-size: 12px;
+}
+.liuli-tune-controls {
+  display: grid;
+  gap: 12px 22px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 15px 0 12px;
+}
+.liuli-wall-tuning.is-video .liuli-tune-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.liuli-tune-row {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 23px;
+  align-items: center;
+  gap: 4px 5px;
+}
+.liuli-tune-row > span { font-weight: 500; }
+.liuli-tune-row > span > svg { color: var(--wp-muted); }
+.liuli-tune-row > label {
+  min-width: 60px;
+  justify-content: center;
+  gap: 3px;
+  padding-inline: 5px;
+  height: 28px;
+  border: 1px solid var(--wp-rule);
+  background: var(--wp-tile);
+  border-radius: 8px;
+  color: var(--wp-muted);
+  font-size: 11px;
+}
+.liuli-tune-row:focus-within > label {
+  background: var(--wp-active);
+  border-color: color-mix(in srgb, var(--wp-accent) 45%, transparent);
+}
+.liuli-wallpapers .liuli-tune-row input[type="number"] {
+  display: block;
+  width: 30px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: var(--wp-ink);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  text-align: right;
+  font-weight: 600;
+}
+.liuli-wallpapers .liuli-tune-row input[type="number"]::-webkit-inner-spin-button,
+.liuli-wallpapers .liuli-tune-row input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.liuli-wallpapers .liuli-tune-row input[type="number"]:focus-visible { outline: none !important; }
+.liuli-tune-row > button {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  width: 23px;
+  border-radius: 6px;
+  color: var(--wp-muted);
+}
+.liuli-wallpapers .liuli-tune-row > input[type="range"] {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  appearance: none;
+  margin: 0;
+  height: 24px;
+  border: 0;
+  padding: 0;
+  border-radius: 5px;
+  background: none;
+  cursor: pointer;
+}
+.liuli-tune-row > input[type="range"]::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 9px;
+  background: linear-gradient(to right, var(--wp-accent) var(--liuli-tune-fill), var(--wp-line) var(--liuli-tune-fill));
+}
+.liuli-tune-row > input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-top: -5px;
+  border: 3px solid var(--wp-accent);
+  background: var(--wp-plate);
+  box-shadow: 0 1px 4px rgba(var(--ll-shadow-rgb), .16);
+  border-radius: 50%;
+}
+.liuli-tune-row > input[type="range"]:active::-webkit-slider-thumb,
+.liuli-tune-row > input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--wp-accent) 15%, transparent);
+}
+.liuli-tune-row > button:hover:not(:disabled),
+.liuli-tune-footer > button:not(.liuli-btn):hover:not(:disabled),
+.liuli-tune-footer .liuli-tune-compare[aria-pressed="true"] {
+  color: var(--wp-accent);
+  background: var(--wp-active);
+}
+.liuli-tune-footer { gap: 8px; padding-bottom: 1px; }
+.liuli-tune-footer .liuli-btn--ghost { margin-left: auto; }
+.liuli-tune-footer > button:not(.liuli-btn) {
+  border-radius: 8px;
+  height: 32px;
+  color: var(--wp-muted);
+  font-size: 12px;
+  padding-inline: 7px;
+}
+.liuli-wall-tuning [role="status"] { text-align: right; margin-top: 7px; font-size: 12px; }
+
+@container wallpaper (max-width: 600px) {
+  .liuli-wall-tuning .liuli-tune-controls,
+  .liuli-wall-tuning.is-video .liuli-tune-controls {
+    grid-template-columns: 1fr;
+    gap: 9px;
+    padding: 12px 0 16px;
+  }
+  .liuli-tune-row { grid-template-columns: 65px minmax(0, 1fr) 60px 23px; column-gap: 9px; }
+  .liuli-wall-tuning.is-video .liuli-tune-row { grid-template-columns: 78px minmax(0, 1fr) 60px 23px; }
+  .liuli-wallpapers .liuli-tune-row > input[type="range"] { grid-column: 2; grid-row: 1; }
+  .liuli-tune-footer { gap: 5px; }
+  .liuli-tune-footer > button:not(.liuli-btn) { padding-inline: 4px; }
+}
+@container wallpaper (max-width: 370px) {
+  .liuli-wall-tuning { padding-inline: 0; }
+  .liuli-tune-footer > button:not(.liuli-btn) { padding-inline: 3px; }
+  .liuli-tune-footer > button:not(.liuli-btn) > svg,
+  .liuli-tune-row > span > svg { display: none; }
+  .liuli-tune-row { grid-template-columns: 44px minmax(0, 1fr) 60px 23px; column-gap: 6px; }
+  .liuli-wall-tuning.is-video .liuli-tune-row { grid-template-columns: 56px minmax(0, 1fr) 60px 23px; }
+}
+@container wallpaper (max-width: 285px) {
+  .liuli-tune-footer { display: grid; grid-template-columns: 1fr 1fr; }
+  .liuli-tune-footer > button { justify-content: center; }
+  .liuli-tune-footer .liuli-btn--ghost { margin-left: 0; }
+  .liuli-tune-row, .liuli-wall-tuning.is-video .liuli-tune-row {
+    grid-template-columns: 1fr 60px 23px;
+    gap: 0 4px;
+  }
+  .liuli-wallpapers .liuli-tune-row > input[type="range"] { grid-row: 2; grid-column: 1 / -1; }
+}

@@ -35,6 +35,9 @@
     'panel.css',
     'settings-page.css',
     'wallpaper-ui.css',
+    'wallpaper-library.css',
+    'wallpaper-tuning.css',
+    'settings-controls.css',
     'details.css',
     'no-dividers.css',
     'input-bar.css',
@@ -1065,11 +1068,12 @@
   }
   async function llResetAll() {
     try {
+      rotation?.pause();
       engineWallpaper?.pause();
       remoteWallpaper?.pause();
       if (window.LiuliVideoWallpaper) await window.LiuliVideoWallpaper.clearAll();
       for (const key of Object.keys(localStorage)) {
-        if (/^liuli[-_]/i.test(key)) localStorage.removeItem(key);
+        if (/^liuli[-_]/i.test(key) && key !== window.LiuliWallpaperLists?.KEY) localStorage.removeItem(key);
       }
       return true;
     } catch (error) {
@@ -1394,7 +1398,7 @@
       max: 40,
       step: 1,
       unit: 'px',
-      hint: '玻璃层的 backdrop-filter 半径'
+      hint: '数值越高，玻璃后的画面越柔和'
     },
     {
       key: 'opacity',
@@ -1403,7 +1407,7 @@
       max: 0.9,
       step: 0.01,
       unit: '',
-      hint: '玻璃底有多实。过低会影响可读性',
+      hint: '调高可让文字与背景更容易区分',
       pct: v => ((v - 0.1) / 0.8) * 100
     },
     {
@@ -1413,7 +1417,7 @@
       max: 1,
       step: 0.01,
       unit: '',
-      hint: '主题色在边缘的发光量',
+      hint: '调整卡片边缘的主题色光晕',
       pct: v => v * 100
     },
     {
@@ -1423,7 +1427,7 @@
       max: 1,
       step: 0.01,
       unit: '',
-      hint: '玻璃卡片的投影浓度',
+      hint: '调整卡片阴影的深浅',
       pct: v => v * 100
     },
     {
@@ -1434,7 +1438,7 @@
       max: DIM_MAX,
       step: 0.01,
       unit: '',
-      hint: '亮色主题下盖在壁纸上的遮罩。过低会影响可读性',
+      hint: '仅在亮色模式下生效',
       pct: v => (v / DIM_MAX) * 100
     },
     {
@@ -1445,7 +1449,7 @@
       max: DIM_MAX,
       step: 0.01,
       unit: '',
-      hint: '暗色主题下盖在壁纸上的遮罩。过低会影响可读性',
+      hint: '仅在暗色模式下生效',
       pct: v => (v / DIM_MAX) * 100
     }
   ];
@@ -5072,6 +5076,7 @@
     // Route, storage and async callbacks can still arrive after pagehide.
     // Retain their latest state for pageshow without starting work or painting.
     if (wallpaperPageHidden) return;
+    window.LiuliWallpaperTuning?.applyVisual(state);
     const el = ensureWallpaperStyle();
     if (window.LiuliVideoWallpaper) {
       window.LiuliVideoWallpaper.apply(document.body.dataset.liuliSuspended === '1' ? null : state).catch(error => {
@@ -5349,25 +5354,27 @@
   function discardImportedVideo(id) {
     window.LiuliVideoWallpaper?.remove(id).catch(() => {});
   }
-  function applyImportedWallpaper(image, name) {
+  function applyImportedWallpaper(image, name, mediaKey = '') {
     const previous = loadWallpaperState();
+    const custom = mediaKey && window.LiuliWallpaperLists?.read().custom[mediaKey];
     rememberImage(image.dataUrl, { ratio: image.ratio });
     const saved = llApplyWallpaper({
-      src: image.dataUrl, area: null, fit: previous.fit || 'cover',
-      kind: image.videoId ? 'video' : 'image', videoId: image.videoId || null, name
+      ...custom, src: image.dataUrl, area: image.videoId ? null : custom?.area || null,
+      fit: custom?.fit || previous.fit || 'cover', mediaKey,
+      kind: image.videoId ? 'video' : 'image', videoId: image.videoId || null, name:custom?.title || name
     }, true);
     if (saved.ok && previous.videoId && previous.videoId !== image.videoId) discardImportedVideo(previous.videoId);
     if (saved.ok && llModeAdviceRefresh) llModeAdviceRefresh();
     return saved.ok;
   }
   const remoteWallpaper = window.LiuliRemoteWallpaper?.create({
-    beforeChoose: () => engineWallpaper?.pause(),
+    beforeChoose() { rotation?.pause();engineWallpaper?.pause(); },
     encode: src => readImageFile(src, 2560, true),
     revision: llWallpaperRev,
     apply: image => applyImportedWallpaper(image, '网络壁纸')
   });
   const engineWallpaper = window.LiuliWallpaperEngine?.create({
-    beforeChoose: () => remoteWallpaper?.pause(),
+    beforeChoose() { rotation?.pause();remoteWallpaper?.pause(); },
     revision: llWallpaperRev,
     discard: discardImportedVideo,
     async prepare(blob, type) {
@@ -5382,10 +5389,43 @@
         return image;
       } finally { URL.revokeObjectURL(url); }
     },
-    apply(image, type) {
-      return applyImportedWallpaper(image, type === 'preview' ? 'Wallpaper Engine · 预览图' : 'Wallpaper Engine');
+    apply(image, type, meta) {
+      const title = meta.title || 'Wallpaper Engine';
+      return applyImportedWallpaper(image, type === 'preview' ? title+' · 预览图' : title,
+        meta.projectKey ? 'we:'+meta.projectKey : '');
     }
   });
+  const rotation = window.LiuliWallpaperRotation?.create({
+    revision:llWallpaperRev,
+    beforeChoose() { engineWallpaper?.pause();remoteWallpaper?.pause(); },
+    async apply(key, valid) {
+      if (key.startsWith('we:')) return engineWallpaper.pick(key.slice(3), valid);
+      const item = await window.LiuliWallpaperStore.get(key.slice(6));
+      if (!item || !valid()) return false;
+      let media, saved = false;
+      try {
+        if (item.type === 'video') {
+          const video = await window.LiuliVideoWallpaper.importFile(item.file);
+          media = { dataUrl:video.poster, videoId:video.id, ratio:video.width / video.height };
+        } else media = await readImageFile(item.file, 2560);
+        if (valid() && !media.over) saved = applyImportedWallpaper(media,item.title,key);
+        return saved;
+      } finally {
+        if (!saved && media?.videoId) discardImportedVideo(media.videoId);
+      }
+    }
+  });
+  function customizeWallpaper(patch) {
+    const current = loadWallpaperState();
+    if (!current.src) return false;
+    const saved = llApplyWallpaper({ ...current, ...patch }, true);
+    if (!saved.ok) { toast('无法保存壁纸设置，请检查存储空间'); return false; }
+    if (current.mediaKey) {
+      try { window.LiuliWallpaperLists?.customize(current.mediaKey,patch); }
+      catch (e) { toast(e.message); }
+    }
+    return true;
+  }
   const LL_MAIN_VP_KEY = 'liuli-dsh-main-viewport';
   function llMainViewportRatio() {
     if (document.body && document.body.dataset.liuliScope === 'main')
@@ -5425,6 +5465,7 @@
   })();
   function buildWallpaperControls(host) {
     const ui = window.LiuliWallpaperUI;
+    let library, tuning;
     host.classList.add('liuli-wallpapers');
     const block = document.createElement('section');
     block.className = 'liuli-wall-card liuli-wall-current';
@@ -5447,6 +5488,7 @@
     row.className = 'liuli-wp-actions';
     const pick = document.createElement('input');
     pick.type = 'file';
+    pick.multiple = true;
     pick.accept = 'image/*,video/mp4,video/webm,.mp4,.webm';
     pick.style.display = 'none';
     const chooseBtn = llBtn('选择图片或视频', 'primary');
@@ -5466,6 +5508,7 @@
     ui.button(removeBtn, 'remove', '移除壁纸', true);
     removeBtn.classList.add('liuli-wall-remove');
     removeBtn.addEventListener('click', function () {
+      rotation?.pause();
       engineWallpaper?.pause();
       remoteWallpaper?.pause();
       let ok = true;
@@ -5499,6 +5542,7 @@
         toast('请选择图片、MP4 或 WebM 视频');
         return;
       }
+      rotation?.pause();
       engineWallpaper?.pause();
       remoteWallpaper?.pause();
       auditWallpaper('pick', {
@@ -5566,7 +5610,13 @@
           pick.value = '';
         });
     }
-    pick.addEventListener('change', () => useFile(pick.files?.[0]));
+    function importSelection(files) {
+      if (files?.length > 1 && library) {
+        library.importFiles([...files]);
+        pick.value = '';
+      } else useFile(files?.[0]);
+    }
+    pick.addEventListener('change', () => importSelection(pick.files));
     picture.addEventListener('dragover', event => {
       if (!event.dataTransfer?.types.includes('Files')) return;
       event.preventDefault();
@@ -5582,12 +5632,21 @@
       event.stopPropagation();
       picture.classList.remove('is-dropping');
       if (selectMode || chooseBtn.disabled) return;
-      if (event.dataTransfer?.files.length === 1) useFile(event.dataTransfer.files[0]);
-      else toast('请一次拖入一个图片或视频文件');
+      if (event.dataTransfer?.files.length) importSelection(event.dataTransfer.files);
+      else toast('请拖入图片或视频文件');
     });
     controls.append(eyebrow, fileName, subtitle, row);
     row.append(chooseBtn, pick);
-    engineWallpaper?.mount(host);
+    library = window.LiuliWallpaperLibrary?.mount(host, {
+      read:loadWallpaperState, rotation, engine:engineWallpaper, toast,
+      attach(key, name) {
+        const st = loadWallpaperState();
+        if (!st.src) return false;
+        return llApplyWallpaper({...st,mediaKey:key,name:name || st.name},true).ok;
+      }
+    });
+    engineWallpaper?.mount(host, library?.browse);
+    window.LiuliPlaybackUI?.mount(host);
     remoteWallpaper?.mount(host);
     const advice = document.createElement('div');
     advice.className = 'liuli-wp-advice';
@@ -5613,9 +5672,7 @@
       ui.button(b, p[0], p[1].split('（')[0]);
       b.title = p[1];
       b.addEventListener('click', function () {
-        const st = loadWallpaperState();
-        st.fit = p[0];
-        llApplyWallpaper(st);
+        customizeWallpaper({fit:p[0]});
       });
       fitSeg.appendChild(b);
       fitBtns[p[0]] = b;
@@ -5807,9 +5864,7 @@
         cancel.addEventListener('click', cancelCrop);
         done.addEventListener('click', function () {
           if (selBox && selBox.w > 0.04 && selBox.h > 0.04) {
-            const cur = loadWallpaperState();
-            cur.area = normalizeAreaToRatio(selBox, cr);
-            llApplyWallpaper(cur);
+            customizeWallpaper({area:normalizeAreaToRatio(selBox, cr)});
           }
           cancelCrop();
         });
@@ -5836,9 +5891,7 @@
           const clear = llBtn('', 'ghost');
           ui.button(clear, 'reset', '清除选区', true);
           clear.addEventListener('click', function () {
-            const cur = loadWallpaperState();
-            cur.area = null;
-            llApplyWallpaper(cur);
+            customizeWallpaper({area:null});
           });
           previewActions.appendChild(clear);
         }
@@ -5993,8 +6046,13 @@
         previewHost.appendChild(stage);
       }
     }
-    llWpRefresh = render;
-    render();
+    tuning = window.LiuliWallpaperTuning?.mount(block, {read:loadWallpaperState,apply:customizeWallpaper});
+    llWpRefresh = () => {
+      render();
+      library?.syncCurrent();
+      tuning?.refresh();
+    };
+    llWpRefresh();
   }
   const LL_MODE_KEY = 'liuli-dsh-mode';
   function llThemeMode() {
@@ -6205,7 +6263,7 @@
   };
   function buildModeControls(host) {
     const row = document.createElement('div');
-    row.className = 'liuli-wp-fit liuli-mode-row';
+    row.className = 'liuli-wp-fit liuli-mode-row liuli-theme-modes';
     const label = document.createElement('span');
     label.textContent = '明暗主题';
     const seg = document.createElement('div');
@@ -6223,6 +6281,7 @@
       b.type = 'button';
       b.className = 'liuli-seg__item';
       b.textContent = p[1];
+      window.LiuliSettingsTools?.modeTile(b,p[0],p[1]);
       b.addEventListener('click', function (e) {
         try {
           if (p[0] === 'auto') localStorage.removeItem(LL_MODE_KEY);
@@ -6239,6 +6298,7 @@
       const m = llThemeMode();
       Object.keys(btns).forEach(function (k) {
         btns[k].classList.toggle('is-active', k === m);
+        btns[k].setAttribute('aria-pressed', String(k === m));
       });
     }
     llModeRefresh = refresh;
@@ -6252,10 +6312,22 @@
     title.className = 'liuli-wp-title';
     title.textContent = '诊断';
     block.appendChild(title);
+    const info = window.LiuliHost?.info;
+    const versions = document.createElement('div');
+    versions.className = 'liuli-runtime-info';
+    for (const [label, version] of [['琉璃', info?.themeVersion],['QQ', info?.versions?.qqnt],['Electron', info?.versions?.electron]]) {
+      if (!version) continue;
+      const cell = document.createElement('span');
+      const caption = document.createElement('small');
+      caption.textContent = label;
+      cell.append(caption,document.createTextNode(String(version)));
+      versions.appendChild(cell);
+    }
+    if (versions.childNodes.length) block.append(versions);
     const desc = document.createElement('div');
     desc.className = 'liuli-diag-desc';
     desc.textContent =
-      '把运行环境、主题资源、日志、UI/壁纸状态打成 zip（不含聊天记录；设置层截图默认包含）。遇到启动报错、壁纸不显示或设置样式异常时，可导出后检查。';
+      '导出本地诊断包，检查运行环境、主题资源、窗口日志和壁纸状态。不会自动上传。';
     block.appendChild(desc);
     const checkRow = document.createElement('label');
     checkRow.className = 'liuli-diag-check';
@@ -6263,14 +6335,14 @@
     shots.type = 'checkbox';
     shots.checked = false;
     const shotsText = document.createElement('span');
-    shotsText.textContent = '包含聊天窗口截图（可能包含当前聊天画面）';
+    shotsText.textContent = '附加聊天窗口截图和壁纸缩略图';
     checkRow.appendChild(shots);
     checkRow.appendChild(shotsText);
     block.appendChild(checkRow);
     const shotsHint = document.createElement('div');
     shotsHint.className = 'liuli-diag-hint';
     shotsHint.textContent =
-      '设置页截图默认包含（不含聊天内容）；聊天窗口与壁纸缩略图只在勾选后采集。';
+      '默认包含设置页截图。勾选后可能包含当前聊天内容，分享前请检查文件。';
     block.appendChild(shotsHint);
     const actions = document.createElement('div');
     actions.className = 'liuli-wp-actions';
@@ -6330,7 +6402,7 @@
       });
     };
     const refreshErrors = function () {
-      errCount.textContent = '最近错误：' + getErrorCount() + ' 条';
+      errCount.textContent = '窗口错误记录（含 QQ） · ' + getErrorCount() + ' 条';
       if (errList.classList.contains('is-open')) renderErrorList();
     };
     refreshErrors();
@@ -6537,6 +6609,7 @@
         node = next;
       }
       summary.append(heading, description);
+      window.LiuliSettingsTools?.decorateSummary(summary,title);
       card.append(summary, body);
       card.addEventListener('toggle', () => state.set(title, card.open));
     });
@@ -6571,12 +6644,7 @@
       if (chat) page.prepend(chat);
       if (chat) chat.after(layout);
     }
-    const intro = document.createElement('p');
-    intro.className = 'liuli-page-guide';
-    intro.textContent = key === 'layout'
-      ? '先选气泡和输入框布局；按钮排序、窗口与导航设置可展开对应分组。'
-      : '所有选项均在对应分组中，按需展开调整。';
-    page.prepend(intro);
+    window.LiuliSettingsTools?.decorate(page,key);
     llSyncSettingDependencies();
   }
   let llTabInstance = 0;
@@ -6650,6 +6718,7 @@
       container.appendChild(p);
       pages[t.key] = p;
     });
+    window.LiuliSettingsTools?.toolbar(container,bar,list,pages,show);
     show(llSavedTab());
     return {
       bar: bar,
@@ -6727,30 +6796,27 @@
     }
     const veilNote = document.createElement('div');
     veilNote.className = 'liuli-field__hint liuli-veil__note';
-    veilNote.textContent = '遮罩颜色：「亮」盖一层白，「暗」盖一层黑。';
+    veilNote.textContent = '亮色遮罩提亮壁纸，暗色遮罩压暗壁纸。两种明暗模式分别保存。';
     pageLook.appendChild(veilNote);
-    const reset = document.createElement('div');
-    reset.className = 'liuli-field__hint';
-    reset.style.cssText = 'cursor:pointer;color:var(--ll-brand);margin-top:14px;';
-    reset.textContent = '恢复默认';
+    const resetRow = document.createElement('div');
+    resetRow.className = 'liuli-reset-actions';
+    const reset = llBtn('重置材质','ghost');
+    reset.setAttribute('data-ll-reset','');
     reset.addEventListener('click', () => {
-      Object.assign(settings, DEFAULT_SETTINGS);
       for (const f of FIELDS) {
+        settings[f.key] = DEFAULT_SETTINGS[f.key];
+        if (f.veilKey) settings[f.veilKey] = DEFAULT_SETTINGS[f.veilKey];
         inputs[f.key].value = settings[f.key];
         inputs[f.key].dispatchEvent(new Event('input'));
       }
       flush();
       llRefreshVeilSegs(settings);
       saveSettings(settings);
-      toast('已恢复默认');
+      toast('材质已恢复默认');
     });
-    pageLook.appendChild(reset);
-    const resetAll = document.createElement('div');
-    resetAll.className = 'liuli-field__hint';
-    resetAll.style.cssText = 'cursor:pointer;color:var(--ll-brand);margin-top:8px;';
-    resetAll.textContent = '恢复全部默认';
+    const resetAll = llBtn('重置整个主题','ghost');
     resetAll.addEventListener('click', async () => {
-      if (!confirm('恢复全部默认设置？包括布局、明暗、壁纸、字体等，需要重启 QQ 生效。')) return;
+      if (!confirm('将重置当前壁纸、布局、配色、字体和播放选项，保留导入的壁纸、收藏和播放列表。重启 QQ 后生效。继续吗？')) return;
       const ok = await llResetAll();
       Object.assign(settings, DEFAULT_SETTINGS);
       for (const f of FIELDS) {
@@ -6761,7 +6827,8 @@
       llRefreshVeilSegs(settings);
       toast(ok ? '已恢复全部默认，重启 QQ 生效' : '恢复失败，请在诊断页查看错误详情');
     });
-    pageLook.appendChild(resetAll);
+    resetRow.append(reset,resetAll);
+    pageLook.appendChild(resetRow);
   }
   let llColorControlInstance = 0;
   function buildColorControls(pageColor, settings) {
@@ -7092,8 +7159,9 @@
       const chunks = await Promise.all(
         FILES.map(async file => {
           if (file === 'settings-page.css' && !hash.startsWith('#/setting')) return '';
+          if (file === 'settings-controls.css' && !hash.startsWith('#/setting')) return '';
           if (file === 'panel.css' && !hash.startsWith('#/setting')) return '';
-          if (file === 'wallpaper-ui.css' && !hash.startsWith('#/setting')) return '';
+          if ((file === 'wallpaper-ui.css' || file === 'wallpaper-library.css' || file === 'wallpaper-tuning.css') && !hash.startsWith('#/setting')) return '';
           try {
             return await loadText(file);
           } catch (e) {
@@ -7109,7 +7177,7 @@
       const syncRouteSheets = async () => {
         const settings = document.body.dataset.liuliScope === 'setting';
         if (settings === withSettings) return;
-        const files = ['panel.css', 'settings-page.css', 'wallpaper-ui.css'];
+        const files = ['panel.css', 'settings-page.css', 'wallpaper-ui.css', 'wallpaper-library.css', 'wallpaper-tuning.css', 'settings-controls.css'];
         const extra = settings ? await Promise.all(files.map(file => loadText(file))) : files.map(() => '');
         if (settings !== (document.body.dataset.liuliScope === 'setting') || withSettings === settings) return;
         files.forEach((file, i) => { chunks[FILES.indexOf(file)] = extra[i]; });
@@ -7191,7 +7259,7 @@
     if ((location.hash || '').startsWith('#/setting') || document.getElementById('liuli-panel-style')) {
       return Promise.resolve();
     }
-    return (panelCssPromise ??= Promise.all([loadText('panel.css'), loadText('wallpaper-ui.css')]).then(sheets => {
+    return (panelCssPromise ??= Promise.all(['panel.css', 'wallpaper-ui.css', 'wallpaper-library.css', 'wallpaper-tuning.css', 'settings-controls.css'].map(file => loadText(file))).then(sheets => {
       if (!document.getElementById('liuli-panel-style')) {
         const el = document.createElement('style');
         el.id = 'liuli-panel-style';
