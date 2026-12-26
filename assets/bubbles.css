@@ -1359,6 +1359,7 @@ body[data-liuli-chat-style='classic'] .message-container > .user-name .q-tag {
 }
 /* #71 仅隐藏原生发送者行。保留节点供分组和复用，引用及卡片内的名称不受影响。 */
 body[data-liuli-hide-all-names] .chat-msg-area .message-container > .user-name,
+body[data-liuli-hide-all-names] .chat-msg-area .message-container > .message-content__wrapper > .user-name,
 body[data-liuli-hide-all-names] .chat-msg-area .message-container > .message-content__wrapper > .msg-content-container > .user-name,
 body[data-liuli-hide-all-names] .chat-msg-area .message-container > .msg-content-container > .user-name,
 /* #47：只隐藏本行的发送者，不匹配引用或卡片内部的名称。 */
