@@ -25,6 +25,9 @@ const nativeCss = `
   .dark-mode-overlay, .q-miracle-background { position: absolute; width: 100%; height: 100% }
   .dark-mode-overlay { background: rgba(18, 18, 18, .6) }
   .chat-input-area.miracle-background { background-color: var(--overlay_mask_aio) }
+  .group-box[data-v-763f9ea0] { background: var(--overlay_mask_aio) }
+  .group-member-title { color: var(--text_primary) }
+  .group-user__name { color: var(--on_bg_text) }
   .need-token-updated { color: var(--text_primary) }
   .theme-token-probe { color: var(--text_primary); border-color: var(--brand_standard) }
 `;
@@ -34,11 +37,39 @@ const lateCss = `
   .global-container.skin::after, .chat-container.skin::after, .layout-container.skin::after {
     content: ""; background: ${nativeImage} !important;
   }
+  .group-member__main, .group-member-list__wrapper { background-color: var(--bg_aio_1) !important }
 `;
 const qqLayer = `
   <div class="miracle-background q-miracle-background" data-native-layer style="background: ${nativeImage}">
     <div class="q-miracle-background__colorful_area" style="background: #ff0000"></div>
     <div class="q-miracle-background__texture_area" style="background: ${nativeImage}"></div>
+  </div>`;
+// QQNT 9.9.36 group hierarchy. Simulate a palette applying local overrides
+// and a separate decoration after the shell already has the theme's tokens.
+const memberPanel = `
+  <div class="group-box__container">
+    <div class="group-box__wrapper need-inverted-colors"
+         style="--text_primary: #ff0000; --overlay_mask_aio: #ff0000; --bg_aio_1: #ff0000">
+      <div class="group-box" data-v-763f9ea0>
+        <div class="texture-background-wrapper" style="background: ${nativeImage}"></div>
+        <div class="group-notice">Notice</div>
+        <div class="group-member" style="--on_bg_text: #ff0000">
+          <div class="group-member__main" style="background-image: ${nativeImage}">
+            <div class="group-member-title">Members</div>
+            <div class="group-member-list__wrapper">
+              <div class="q-scroll-view group-member-list">
+                <div class="group-user">
+                  <span class="group-user__avatar" style="background-image: ${nativeImage}">
+                    <span class="texture-background"></span>
+                  </span>
+                  <span class="group-user__name">Member</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>`;
 const chat = `
   <div class="aio">
@@ -47,7 +78,8 @@ const chat = `
       <div class="texture-background" data-native-layer style="background-image: ${nativeImage}"></div>
       <span class="theme-token-probe">Title</span>
     </div>
-    <div class="group-chat">
+    <div class="group-chat group-panel">
+      ${memberPanel}
       <main class="chat-msg-area need-inverted-colors" style="--bubble_guest: #ff0000">
         <div class="texture-background-wrapper" data-native-layer>
           <div class="texture-background" style="background-image: ${nativeImage}"></div>
@@ -81,7 +113,9 @@ const fixtures = {
         <div class="super-palette">
           <div class="themes-item"><div id="thumbnail" style="background-image: ${nativeImage}"></div></div>
           <div class="custom-area"><div class="custom-theme">
-            <div class="appearance-preview">${qqLayer.replace('data-native-layer', 'id="edit-preview"')}</div>
+            <div class="appearance-preview">${qqLayer.replace('data-native-layer', 'id="edit-preview"')}
+              <div class="aio">${memberPanel}</div>
+            </div>
           </div></div>
         </div>
       </div></div>
@@ -147,6 +181,42 @@ async function assertTokens(page) {
   return tokens.expected;
 }
 
+async function assertMemberPanel(page) {
+  const values = await page.evaluate(() => {
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    const tokens = style('body');
+    const box = style('.group-box');
+    const color = document.createElement('span').style;
+    const expected = key => {
+      color.color = tokens.getPropertyValue(key).trim();
+      return color.color;
+    };
+    return {
+      title: style('.group-member-title').color,
+      name: style('.group-user__name').color,
+      expectedTitle: expected('--ll-on-glass'),
+      expectedName: expected('--ll-on-glass-2'),
+      material: box.backgroundColor,
+      overlay: style('.group-box__wrapper').getPropertyValue('--overlay_mask_aio').trim(),
+      decoration: style('.group-box > .texture-background-wrapper').display,
+      innerImage: style('.group-member__main').backgroundImage,
+      avatarImage: style('.group-user__avatar').backgroundImage,
+      avatarLayer: style('.group-user__avatar .texture-background').display,
+      backgrounds: ['.group-member__main', '.group-member-list__wrapper', '.group-member-list']
+        .map(selector => style(selector).backgroundColor)
+    };
+  });
+  assert.deepEqual(values.backgrounds, [clear, clear, clear], 'Group members must not cover the glass');
+  assert.equal(values.innerImage, 'none');
+  assert.equal(values.avatarImage, nativeImage);
+  assert.notEqual(values.avatarLayer, 'none');
+  assert.equal(values.decoration, 'none');
+  assert.equal(values.overlay, 'transparent');
+  assert.match(values.material, /^rgba\(.+, 0\.\d+\)$/, 'Group box must retain a translucent surface');
+  assert.equal(values.title, values.expectedTitle);
+  assert.equal(values.name, values.expectedName);
+}
+
 async function applyPreset(page) {
   await page.evaluate(({ layer, css, nativeImage }) => {
     const body = document.body;
@@ -210,6 +280,7 @@ async function applyPreset(page) {
       const baseline = await assertSurfaces(page);
       assert.equal(baseline.appColor, 'rgb(0, 0, 0)');
       await applyPreset(page);
+      if (name !== 'settings') await assertMemberPanel(page);
 
       // Removing the base-theme flag exercises QQ's non-base/custom palette branch.
       await page.evaluate(() => {
@@ -234,7 +305,14 @@ async function applyPreset(page) {
         assert.equal(await guestBubble(), '#ff0000');
         await page.evaluate(() => { document.body.dataset.liuliChatStyle = 'tg'; });
         assert.equal(await guestBubble(), glassBubble);
+        await assertMemberPanel(page);
       } else {
+        assert.notEqual(await page.locator('.appearance-preview .texture-background-wrapper')
+          .evaluate(n => getComputedStyle(n).display), 'none');
+        assert.equal(await page.locator('.appearance-preview .group-member-title')
+          .evaluate(n => getComputedStyle(n).getPropertyValue('--text_primary').trim()), '#ff0000');
+        assert.equal(await page.locator('.appearance-preview .group-member__main')
+          .evaluate(n => getComputedStyle(n).backgroundImage), nativeImage);
         assert.equal(await page.locator('#thumbnail').evaluate(n => getComputedStyle(n).backgroundImage), nativeImage);
         assert.notEqual(await page.locator('#edit-preview').evaluate(n => getComputedStyle(n).display), 'none');
         assert.equal(await page.locator('#edit-preview .q-miracle-background__texture_area').evaluate(n => getComputedStyle(n).backgroundImage), nativeImage);
@@ -256,6 +334,15 @@ async function applyPreset(page) {
       assert.deepEqual(await assertTokens(page), light);
       assert.equal((await assertSurfaces(page)).appColor, 'rgb(255, 255, 255)');
       assert.equal(await page.evaluate(() => window.themeStyleMoves.length), 4);
+      if (name !== 'settings') {
+        await page.evaluate(() => {
+          const key = 'liuli-dsh-wallpaper', newValue = JSON.stringify({ src: '' });
+          localStorage.setItem(key, newValue);
+          window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+        });
+        assert.equal(await page.locator('#liuli-wallpaper-style').textContent(), '');
+        await assertMemberPanel(page);
+      }
       await page.close();
       console.log(`${name}: simple theme, preset, custom palette, wallpaper, stylesheet order and light/dark passed`);
     }

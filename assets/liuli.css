@@ -178,6 +178,8 @@ body::after {
 .group-member,
 .group-user,
 .group-user-list,
+body[data-liuli-theme='dsh'] #app .aio .group-box
+  :is(.group-member__main, .group-member-list__wrapper):not(:where(.super-palette *, .appearance-preview *, .q-abstract-appearance-preview *)),
 .recent-contact .viewport-list {
   background: transparent !important;
   backdrop-filter: none !important;
@@ -225,6 +227,8 @@ body[data-liuli-theme='dsh'] #app :is(.global-container, .chat-container, .layou
 body[data-liuli-theme='dsh'] #app :is(.global-container, .chat-container, .layout-container, .setting-layout)
   .q-miracle-background:not(:where(.super-palette *, .appearance-preview *, .q-abstract-appearance-preview *)),
 body[data-liuli-theme='dsh'] #app :is(.global-container, .chat-container, .layout-container) > .dark-mode-overlay,
+body[data-liuli-theme='dsh'] #app .aio :is(.group-box__wrapper, .group-box, .group-box .group-member) >
+  :is(.texture-background, .texture-background-wrapper):not(:where(.super-palette *, .appearance-preview *, .q-abstract-appearance-preview *)),
 body[data-liuli-theme='dsh'] #app :is(.aio, .group-chat, .chat-header, .chat-msg-area, .chat-input-area) >
   :is(.texture-background, .texture-background-wrapper, .q-miracle-background) {
   display: none !important;

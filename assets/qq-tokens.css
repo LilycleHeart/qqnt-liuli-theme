@@ -31,8 +31,10 @@ body[data-liuli-theme='dsh'] > #app,
 body[data-liuli-theme='dsh'] #app :is(
   .global-container, .chat-container, .layout-container, .setting-layout,
   .container-content, .container-content-view, .container-topbar, .sidebar-nav, .setting-main, .aio,
-  .chat-header, .chat-msg-area, .chat-input-area, .group-panel
-):not(:where(.super-palette *, .appearance-preview *)) {
+  .chat-header, .chat-msg-area, .chat-input-area, .group-panel,
+  /* #98 群栏的 need-inverted-colors 会重新定义局部配色，截断群聊面板的继承。 */
+  :where(.aio) .group-box__wrapper, :where(.aio) .group-box, :where(.aio .group-box) .group-member
+):not(:where(.super-palette *, .appearance-preview *, .q-abstract-appearance-preview *)) {
   /* ── 文字 ── */
   --text_primary: var(--ll-on-glass) !important;
   --text_primary_light: var(--ll-on-glass-2) !important;
