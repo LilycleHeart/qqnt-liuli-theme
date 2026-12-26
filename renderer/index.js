@@ -734,6 +734,7 @@
     'data-liuli-hide-message-identity',
     'data-liuli-full-message-names',
     'data-liuli-hide-image-names',
+    'data-liuli-hide-all-names',
     'data-liuli-scaled-bubbles',
     'data-liuli-limit-bubbles',
     'data-liuli-self-text-align',
@@ -960,6 +961,7 @@
     pinColor: false,
     pinCollapsed: false,
     hideImageNames: false,
+    hideAllNames: false,
     scrollTime: false,
     hideEmptyLogo: true,
     chatStyle: 'tg',
@@ -987,6 +989,7 @@
     cfg.chatStyle = ['tg', 'classic', 'tim'].includes(cfg.chatStyle) ? cfg.chatStyle : 'tg';
     cfg.avatarPosition = cfg.avatarPosition === 'top' ? 'top' : 'bottom';
     cfg.scrollTime = cfg.scrollTime === true;
+    cfg.hideAllNames = cfg.hideAllNames === true;
     cfg.timSenderPosition = cfg.timSenderPosition === 'inside' ? 'inside' : 'outside';
     cfg.selfTextAlign = cfg.selfTextAlign === 'left' ? 'left' : 'right';
     cfg.colorSource = cfg.colorSource === 'custom' ? 'custom' : 'wallpaper';
@@ -1220,6 +1223,7 @@
     b.style.setProperty('--ll-material-opacity', String(llModeCfg.opacity));
     b.style.setProperty('--ll-glow-strength', String(llModeCfg.glow));
     b.toggleAttribute('data-liuli-hide-image-names', llModeCfg.hideImageNames === true);
+    b.toggleAttribute('data-liuli-hide-all-names', llModeCfg.hideAllNames);
     b.toggleAttribute('data-liuli-hide-empty-logo', llModeCfg.hideEmptyLogo !== false);
     b.toggleAttribute('data-liuli-hide-message-titles', !llModeCfg.showMessageTitles);
     b.toggleAttribute('data-liuli-hide-message-identity', !llModeCfg.showMessageIdentity);
@@ -1245,7 +1249,7 @@
       groupMessages();
     }
     if (reflowMessages || ['messageFontSize', 'nameFontSize', 'titleFontSize', 'bubbleScale', 'bubbleMaxWidth',
-      'showMessageTitles', 'showMessageIdentity', 'truncateMessageNames'].some(key => previous[key] !== llModeCfg[key])) {
+      'hideAllNames', 'showMessageTitles', 'showMessageIdentity', 'truncateMessageNames'].some(key => previous[key] !== llModeCfg[key])) {
       scheduleStick(true);
     }
     if (broadcast !== false && !llSuppressBroadcast) {
@@ -1286,10 +1290,15 @@
   function llSyncSettingDependencies() {
     const style = llModeCfg.chatStyle;
     const senderInside = llModeCfg.timSenderPosition === 'inside';
+    const namesVisible = !llModeCfg.hideAllNames;
+    const hiddenNameHint = '关闭「始终隐藏昵称」后恢复原设置。';
     for (const [key, enabled, hideWhenDisabled, reason] of [
       ['avatarPosition', ['tg', 'tim'].includes(style), true, '仅 TG 和 TIM 气泡使用此设置，已保存的头像位置会保留。'],
-      ['timSenderPosition', style === 'tim', true, '仅 TIM 气泡使用此设置，已保存的名称与标签位置会保留。'],
-      ['truncateMessageNames', style === 'tg' || (style === 'tim' && senderInside), true, '仅名称位于气泡内时使用此设置，已保存的省略偏好会保留。'],
+      ['timSenderPosition', namesVisible && style === 'tim', true, '仅 TIM 气泡使用此设置，已保存的名称与标签位置会保留。'],
+      ['truncateMessageNames', namesVisible && (style === 'tg' || (style === 'tim' && senderInside)), true, '仅名称位于气泡内时使用此设置，已保存的省略偏好会保留。'],
+      ['hideImageNames', namesVisible, true, hiddenNameHint],
+      ['showMessageTitles', namesVisible, true, hiddenNameHint],
+      ['showMessageIdentity', namesVisible, true, hiddenNameHint],
       ['pinColor', llModeCfg.pinGroup !== false, false, '先开启「置顶会话单独成组」，已保存的颜色选项会保留。']
     ]) {
       const hidden = hideWhenDisabled && !enabled;
@@ -7427,9 +7436,15 @@
     widthHint.className = 'liuli-field__hint';
     widthHint.textContent = '只限制消息最大宽度，不缩放气泡、文字或语音。短消息保持自然大小；100% 使用 QQ 原生宽度上限。';
     host.appendChild(widthHint);
+    settingSwitch('始终隐藏昵称', 'hideAllNames', settings.hideAllNames === true);
+    const allNamesHint = document.createElement('div');
+    allNamesHint.className = 'liuli-field__hint';
+    allNamesHint.textContent = '隐藏聊天中的发送者行，包括首条消息、图文混排的昵称和身份标签。保留头像、引用与转发内容，关闭后恢复原设置。';
+    host.appendChild(allNamesHint);
     settingSwitch('隐藏非文字消息的昵称', 'hideImageNames', settings.hideImageNames === true);
     const mediaHint = document.createElement('div');
     mediaHint.className = 'liuli-field__hint';
+    mediaHint.dataset.liuliSettingHint = 'hideImageNames';
     mediaHint.textContent = '适用于仅含图片、视频、文件、语音或表情包的消息，同时隐藏头衔；含文字或引用的消息不受此开关影响。';
     host.appendChild(mediaHint);
     for (const [label, key, description] of [

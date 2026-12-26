@@ -933,7 +933,7 @@
   border-radius: 14px !important;
 }
 
-:scope[data-liuli-hide-image-names] .msg-content-container[data-liuli-image-only] > .message-content {
+:scope:is([data-liuli-hide-image-names], [data-liuli-hide-all-names]) .msg-content-container[data-liuli-image-only] > .message-content {
   margin-top: 0 !important;
 }
 
@@ -1357,6 +1357,10 @@ body[data-liuli-chat-style='classic'] .message-container > .user-name {
 body[data-liuli-chat-style='classic'] .message-container > .user-name .q-tag {
   font-size: var(--ll-title-font-size, 10px) !important;
 }
+/* #71 仅隐藏原生发送者行。保留节点供分组和复用，引用及卡片内的名称不受影响。 */
+body[data-liuli-hide-all-names] .chat-msg-area .message-container > .user-name,
+body[data-liuli-hide-all-names] .chat-msg-area .message-container > .message-content__wrapper > .msg-content-container > .user-name,
+body[data-liuli-hide-all-names] .chat-msg-area .message-container > .msg-content-container > .user-name,
 /* #47：只隐藏本行的发送者，不匹配引用或卡片内部的名称。 */
 body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .user-name,
 body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .message-content__wrapper > .msg-content-container > .user-name,

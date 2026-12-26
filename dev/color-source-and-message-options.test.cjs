@@ -285,6 +285,27 @@ test('三项消息显示开关独立生效；恢复旧默认不留下隐藏/完�
   for (const [, target] of options) assert(!h.attrs.has(target));
 });
 
+test('始终隐藏昵称默认关闭，跨窗口开关保留非文字和头衔偏好，不重新分组', () => {
+  const h = harness({ hideImageNames: true, showMessageTitles: false, truncateMessageNames: false });
+  assert.equal(h.api.current().hideAllNames, false);
+  for (const value of [null, 'true', 1]) assert.equal(h.api.normalize({ hideAllNames: value }).hideAllNames, false);
+  h.api.apply({ ...h.api.current(), hideAllNames: true }, true);
+  const saved = JSON.parse(h.writes[0].value);
+  assert.equal(saved.hideAllNames, true);
+  assert.equal(saved.hideImageNames, true);
+  assert.equal(saved.showMessageTitles, false);
+  assert.equal(saved.truncateMessageNames, false);
+  assert(h.attrs.has('data-liuli-hide-all-names'));
+  assert.deepEqual(h.reflows, ['stick']);
+  h.listeners.get('storage')({ key: 'liuli-dsh-settings', newValue: JSON.stringify({ ...saved, hideAllNames: false }) });
+  assert.equal(h.writes.length, 1);
+  assert.equal(h.panel.hideAllNames, false);
+  assert(!h.attrs.has('data-liuli-hide-all-names'));
+  assert(h.attrs.has('data-liuli-hide-image-names'));
+  assert(h.attrs.has('data-liuli-hide-message-titles'));
+  assert(h.attrs.has('data-liuli-full-message-names'));
+});
+
 test('bubble spacing scale defaults and clamps independently of font size and maximum width', () => {
   const h = harness();
   assert.equal(h.api.normalize({}).bubbleScale, 100);
