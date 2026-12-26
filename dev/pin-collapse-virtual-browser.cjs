@@ -64,7 +64,7 @@ async function run(browser, pins, ordinary, initiallyFolded) {
     const settle = () => page.evaluate(async () => {
       for (let i = 0; i < 16; i++) await new Promise(resolve => requestAnimationFrame(resolve));
     });
-    const checkTop = async () => {
+    const checkTop = async (expectedPins = pins, expectedFirst = expectedPins) => {
       await settle();
       const state = await page.evaluate(pins => {
         const { scroller, rows } = window.test;
@@ -76,11 +76,11 @@ async function run(browser, pins, ordinary, initiallyFolded) {
           hit: document.elementFromPoint(60, top + 55)?.closest('.recent-contact-item')?.dataset.contactId,
           headerHit: !!document.elementFromPoint(60, top + 12)?.closest('.liuli-pin-heading')
         };
-      }, pins);
-      assert.equal(state.hit, ordinary ? String(pins) : undefined, 'Expected an interactive ordinary contact, got a placeholder: ' + JSON.stringify(state));
+      }, expectedPins);
+      assert.equal(state.hit, ordinary ? String(expectedFirst) : undefined, 'Expected an interactive ordinary contact, got a placeholder: ' + JSON.stringify(state));
       if (ordinary) assert.equal(state.next, 36);
       assert.equal(state.y, 0);
-      assert.equal(state.title, '置顶 · ' + pins);
+      assert.equal(state.title, '置顶 · ' + expectedPins);
       assert(state.headerHit, 'Collapsed header cannot be clicked');
     };
     await checkTop();
@@ -89,12 +89,40 @@ async function run(browser, pins, ordinary, initiallyFolded) {
       assert.deepEqual(await page.evaluate(() => test.clicks), [pins]);
     }
     if (ordinary > 15) {
+      // A new message moves another ordinary row to the group boundary. Reuse
+      // the native nodes, as QQ does, so stale headings or hit targets show up.
+      await page.evaluate(pins => {
+        const { inner, rows } = test;
+        [rows[pins], rows[pins + 1]] = [rows[pins + 1], rows[pins]];
+        inner.insertBefore(rows[pins], rows[pins + 1]);
+      }, pins);
+      await checkTop(pins, pins + 1);
+      await page.mouse.click(60, 55);
+      assert.deepEqual(await page.evaluate(() => test.clicks), [pins, pins + 1]);
+      await page.evaluate(pins => {
+        const { inner, rows } = test;
+        [rows[pins], rows[pins + 1]] = [rows[pins + 1], rows[pins]];
+        inner.insertBefore(rows[pins], rows[pins + 1]);
+        rows[pins - 1].classList.remove('recent-contact-item--top');
+      }, pins);
+      await checkTop(pins - 1);
+      await page.evaluate(pins => test.rows[pins - 1].classList.add('recent-contact-item--top'), pins);
+      await checkTop();
       await page.evaluate(() => { test.scroller.scrollTop = test.scroller.scrollHeight; });
       await settle();
       assert.equal(await page.evaluate(() => test.rows.at(-1).getBoundingClientRect().bottom -
         test.scroller.getBoundingClientRect().bottom), 0, 'Last ordinary row is unreachable');
       await page.evaluate(() => { test.scroller.scrollTop = 0; });
       await checkTop();
+    } else {
+      // Fewer than a screen of normal rows: the extra scroll range must follow
+      // the viewport as it grows and shrinks, even for an all-pinned account.
+      for (const height of [480, 240, 384]) {
+        await page.evaluate(h => { test.scroller.style.height = h + 'px'; }, height);
+        await checkTop();
+        assert.equal(await page.evaluate(() => test.scroller.scrollHeight -
+          test.scroller.scrollTop - test.scroller.clientHeight), 0, 'Unexpected space after the last contact');
+      }
     }
     await page.locator('.liuli-pin-heading').press('Enter');
     await settle();
