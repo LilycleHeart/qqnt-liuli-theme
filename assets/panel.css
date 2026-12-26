@@ -909,13 +909,8 @@ body[data-liuli-chat-style='classic'] .liuli-shadow-preview__text {
   flex: 0 0 auto;
 }
 
-/* ── 设置页琉璃面板入场（从 motion.css 迁入，仅随设置面板按需加载）── */
-body .liuli-embedded > * {
-  animation: liuli-pop-in 360ms var(--ll-ease) backwards;
+/* An occluded settings window can wait indefinitely for its first compositor
+   frame. Render the tabs immediately, including their final hit rectangles. */
+body .liuli-embedded > :is(.liuli-settings-top, .liuli-tabpage) {
+  animation: none;
 }
-body .liuli-embedded > :nth-child(2) { animation-delay: 20ms; }
-body .liuli-embedded > :nth-child(3) { animation-delay: 40ms; }
-body .liuli-embedded > :nth-child(4) { animation-delay: 60ms; }
-body .liuli-embedded > :nth-child(5) { animation-delay: 80ms; }
-body .liuli-embedded > :nth-child(6) { animation-delay: 100ms; }
-body .liuli-embedded > :nth-child(n+7) { animation-delay: 120ms; }

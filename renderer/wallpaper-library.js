@@ -566,7 +566,7 @@
     function browse(options) {
       screen=options.monitor||0;origin=options.mode==='playlist'?options.playlistId||'playlist':'library';
       const result=switchSource('engine');
-      requestAnimationFrame(()=>host.scrollIntoView({block:'start',behavior:'instant'}));
+      queueMicrotask(()=>host.scrollIntoView({block:'start',behavior:'instant'}));
       return result;
     }
     function syncCurrent() {

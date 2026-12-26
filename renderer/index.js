@@ -123,14 +123,14 @@
         renderWallpaper(llWpLast);
       if (typeof syncActiveThemeCss === 'function') syncActiveThemeCss();
       const auxId = 'liuli-aux-motion-style';
-      const needAuxMotion = (scope === 'aux' || scope === 'setting') && !isAv;
+      const needAuxMotion = scope === 'aux' && !isAv;
       if (typeof document.getElementById === 'function' && typeof document.createElement === 'function') {
         let auxEl = document.getElementById(auxId);
         if (needAuxMotion) {
           if (!auxEl) {
             auxEl = document.createElement('style');
             auxEl.id = auxId;
-            auxEl.textContent = 'body[data-liuli-scope]:is([data-liuli-scope="aux"],[data-liuli-scope="setting"]):not([data-liuli-av]):not([data-hash^="#/av"]) #app > *:not(.app-border){animation:liuli-fade-in 240ms ease backwards}';
+            auxEl.textContent = 'body[data-liuli-scope="aux"]:not([data-liuli-av]):not([data-hash^="#/av"]) #app > *:not(.app-border){animation:liuli-fade-in 240ms ease backwards}';
             (document.head || document.documentElement).appendChild(auxEl);
           }
         } else if (auxEl) {
@@ -8171,8 +8171,8 @@
           // 点回进入插件页之前的同一项时路由没变，Vue 不会重绘选中态，这里补上；
           // 之后 Vue 重绘这一项会整体改写 className，不会冲突
           const restoreTicket = navigationSequence;
-          requestAnimationFrame(() => {
-            if (restoreTicket !== navigationSequence) return;
+          queueMicrotask(() => {
+            if (restoreTicket !== navigationSequence || !item.isConnected) return;
             if (!tab.querySelector('.nav-item.nav-item-active')) item.classList.add('nav-item-active');
           });
           if (titleNode && titleSaved !== null && titleNode.isConnected) titleNode.nodeValue = titleSaved;

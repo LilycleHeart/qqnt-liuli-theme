@@ -62,7 +62,8 @@
     }
     if(target.closest('[hidden]'))target=target.closest('.liuli-section')||target;
     if(target.matches('input[type=range]'))target=target.closest('.liuli-field')||target;
-    requestAnimationFrame(()=>{
+    queueMicrotask(()=>{
+      if(!target.isConnected || page.hidden)return;
       const head=target.matches('details')?target.querySelector('summary'):target;
       const focus=head?.matches('summary,button,input,select')?head:
         head?.querySelector('button:not([disabled]),input:not([type=hidden],[disabled]),select:not([disabled])');
