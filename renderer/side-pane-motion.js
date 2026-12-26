@@ -67,8 +67,6 @@
       const appearance = getComputedStyle(material);
       geometry.material = { radius: appearance.borderRadius, shadow: appearance.boxShadow };
     }
-    const app = document.querySelector('#app');
-    geometry.appColor = app ? getComputedStyle(app).backgroundColor : 'transparent';
     for (const element of geometry.pane.querySelectorAll('.q-scroll-view, .group-member, .group-member-list')) {
       scrollPositions.set(element, [element.scrollTop, element.scrollLeft]);
     }
@@ -212,12 +210,11 @@
     const style = document.createElement('style');
     style.textContent = '*{animation:none!important;transition:none!important;pointer-events:none!important}' +
       '[data-ll-pane-ancestor]{display:contents!important}' +
-      '[data-ll-pane-ancestor]::before,[data-ll-pane-ancestor]::after{content:none!important}' +
-      // The isolated app needs its original wallpaper behind the glass. Retain
-      // its viewport coordinates so the card does not change material on copy.
-      '#app[data-ll-pane-ancestor]::before{content:""!important;position:absolute!important;inset:auto!important;' +
-      'left:' + (-rect.left) + 'px!important;top:' + (-rect.top) + 'px!important;width:' + innerWidth +
-      'px!important;height:' + innerHeight + 'px!important;z-index:-1!important;background-color:' + state.appColor + '!important}';
+      // Keep only the selector ancestry. A copied #app::before moves the
+      // wallpaper with the panel, or paints QQ's opaque base over a video.
+      // The card's own backdrop-filter must sample the live window beneath it.
+      '[data-ll-pane-ancestor]::before,[data-ll-pane-ancestor]::after,' +
+      '#app[data-ll-pane-ancestor]::before{content:none!important;display:none!important}';
     const moving = document.createElement('div');
     moving.style.cssText = 'position:absolute;left:12px;top:8px;will-change:transform;width:' + rect.width + 'px;height:' + rect.height + 'px;';
     moving.style.overflow = 'clip';
@@ -397,7 +394,7 @@
     // Reading it here would force QQ's pending style work into the input event.
     const state = { pane, aio, aioRect: geometry.aioRect,
       direction, paneRect: geometry.paneRect, columnRect: geometry.columnRect,
-      material: geometry.material, appColor: geometry.appColor,
+      material: geometry.material,
       animations: [], aligned: new WeakSet(), areas: new WeakSet(), inputs: new Set(), panes: new WeakSet(), observer: null };
     state.observer = new MutationObserver(() => { try { update(state); } catch (_) { finish(state); } });
     try {
