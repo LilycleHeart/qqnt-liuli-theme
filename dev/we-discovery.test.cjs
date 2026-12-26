@@ -72,6 +72,24 @@ test('verified API result takes precedence over stale config, without replacing 
   assert.deepEqual(found.workshopRoots, [workshop]);
 });
 
+test('a duplicated primary reply does not replace the other display or its own playlist', async () => {
+  const f = fixture();
+  const first = await f.discovery({ monitor: 0 });
+  const second = await f.discovery({ monitor: 1 });
+  assert.equal(first.source, 'api');
+  assert.equal(first.current, live);
+  assert.equal(second.source, 'config');
+  assert.equal(second.current, video);
+  assert.deepEqual(second.playlist, [live, image]);
+  assert.deepEqual(f.probes, [0, 1]);
+  const cold = fixture({ current: image });
+  assert.equal((await cold.discovery({monitor:1})).current, video);
+  assert.deepEqual(cold.probes, [1, 0]);
+  const actual = fixture({ current: video });
+  assert.equal((await actual.discovery({monitor:1})).source, 'api');
+  assert.deepEqual(actual.probes, [1]);
+});
+
 test('empty output, a removed project, or a stopped engine use the selected monitor in current config', async () => {
   for (const variant of [{ current: '' }, { current: missing }, { running: false }, { fail: true }]) {
     const f = fixture(variant);

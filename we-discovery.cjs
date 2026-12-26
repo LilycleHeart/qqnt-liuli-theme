@@ -138,7 +138,7 @@ function createDiscovery({
   probe = probeWindows, read = readSmall, now = Date.now,
   stat = name => fs.stat(name), defaultSteam = path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Steam')
 } = {}) {
-  let last, pending;
+  let last, pending, primary;
   const info = async name => {
     if (!name) return null;
     try { return await stat(name); } catch { return null; }
@@ -183,8 +183,25 @@ function createDiscovery({
       return await isFile(file) ? { file, items: item.playlist?.items } : null;
     }))).filter(Boolean);
     const answer = running && needCurrent ? localPath(data.current) : '';
-    const api = await isFile(answer) ? answer : '';
-    const slot = (api && valid.find(s => s.file.toLowerCase() === api.toLowerCase())) || valid[monitor];
+    let api = await isFile(answer) ? answer : '';
+    const slot = valid[monitor];
+    if (!monitor && api) primary = { root, mtime, api, at: now() };
+    // Some 2.8 builds return the primary project for every -monitor index,
+    // even while the two displays have separate saved projects. With a
+    // playlist the API result can also be newer than either saved path.
+    if (api && monitor && slot && slot.file.toLowerCase() !== api.toLowerCase() &&
+        slot.file.toLowerCase() !== valid[0].file.toLowerCase()) {
+      if (primary?.root !== root || primary.mtime !== mtime || now() - primary.at >= TTL) {
+        try {
+          const first = await probe(0);
+          if (first.running && localPath(first.root) === root)
+            primary = { root, mtime, api: localPath(first.current), at: now() };
+        } catch { /* An unconfirmed secondary result must not override the saved selection. */ }
+      }
+      if (primary?.root !== root || !primary.api || primary.mtime !== mtime ||
+          now() - primary.at >= TTL || primary.api.toLowerCase() === api.toLowerCase()) api = '';
+    }
+    if (api && monitor > 0 && !slot && valid.length) api = '';
     const current = api || slot?.file || '';
     const source = api ? 'api' : current ? 'config' : 'none';
     const currentFiles = valid.map(s => s.file);

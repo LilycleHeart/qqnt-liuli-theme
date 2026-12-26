@@ -26,35 +26,28 @@
     return null;
   }
 
-  function create({ encode, revision, apply }) {
-    let timer, clock, active, refreshUI;
+  // Both the URL source and Wallpaper Engine use the same main-window
+  // ownership rules. A settings window only runs user-initiated requests.
+  function createClock(key, readConfig, update, refresh) {
+    let timer, clock;
     let owner = false, hidden = false;
     const isMain = () => document.body?.dataset.liuliScope === 'main';
-    const valid = id => !hidden && active === id && read()?.id === id;
-
-    function cancel() {
-      if (!active) return;
-      const id = active;
-      active = null;
-      window.LiuliHost.remoteWallpaper(id, true).catch(() => {});
-    }
 
     function arm() {
       clearTimeout(timer);
-      const cfg = read();
+      const cfg = readConfig();
       if (!owner || !cfg?.auto || hidden || !isMain()) return;
       const interval = cfg.minutes * 60000;
       const delay = Math.max(0, Math.min(interval, cfg.lastAttempt + interval - Date.now()));
       timer = setTimeout(() => {
-        if (read()?.id === cfg.id && owner && isMain()) update(cfg);
+        if (readConfig()?.id === cfg.id && owner && isMain()) update(cfg);
         else arm();
       }, delay);
     }
 
     function sync() {
-      const cfg = read();
-      if (active && !valid(active)) cancel();
-      refreshUI?.(cfg);
+      const cfg = readConfig();
+      refresh(cfg, hidden);
       if (hidden || !isMain() || !cfg?.auto) {
         clearTimeout(timer);
         clock?.abort();
@@ -74,11 +67,36 @@
         return new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
       };
       if (navigator.locks) {
-        navigator.locks.request(KEY, { signal }, start).catch(() => {
+        navigator.locks.request(key, { signal }, start).catch(() => {
           if (!signal.aborted) start();
         });
       } else start();
     }
+
+    window.addEventListener('storage', event => {
+      if (event.key === key || event.key === null) sync();
+    });
+    window.addEventListener('liuli-scope', sync);
+    window.addEventListener('pagehide', () => { hidden = true; sync(); });
+    window.addEventListener('pageshow', () => { hidden = false; sync(); });
+    sync();
+    return sync;
+  }
+
+  function create({ encode, revision, apply, beforeChoose }) {
+    let active, refreshUI, hidden = false;
+    const valid = id => !hidden && active === id && read()?.id === id;
+    function cancel() {
+      if (!active) return;
+      const id = active;
+      active = null;
+      window.LiuliHost.remoteWallpaper(id, true).catch(() => {});
+    }
+    const sync = createClock(KEY, read, update, (cfg, suspended) => {
+      hidden = suspended;
+      if (active && !valid(active)) cancel();
+      refreshUI?.(cfg);
+    });
 
     function write(cfg) {
       try {
@@ -138,14 +156,6 @@
       }
     }
 
-    window.addEventListener('storage', event => {
-      if (event.key === KEY || event.key === null) sync();
-    });
-    window.addEventListener('liuli-scope', sync);
-    window.addEventListener('pagehide', () => { hidden = true; sync(); });
-    window.addEventListener('pageshow', () => { hidden = false; sync(); });
-    sync();
-
     function mount(parent) {
       const block = document.createElement('div');
       block.className = 'liuli-wp-block liuli-remote-wp';
@@ -200,6 +210,7 @@
           minutes.focus();
           return;
         }
+        beforeChoose?.();
         dirty = false;
         update({ url: url.href, minutes: interval, auto: automatic.checked });
       }
@@ -226,5 +237,5 @@
     }
     return { mount, pause };
   }
-  window.LiuliRemoteWallpaper = { create };
+  window.LiuliRemoteWallpaper = { create, createClock };
 })();

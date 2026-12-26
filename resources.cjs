@@ -20,6 +20,7 @@ const SCRIPTS = [
   'renderer/pin-groups.js',
   'renderer/video-wallpaper.js',
   'renderer/remote-wallpaper.js',
+  'renderer/wallpaper-engine.js',
   'renderer/background-performance.js',
   'renderer/latex.js',
   'renderer/markdown.js',

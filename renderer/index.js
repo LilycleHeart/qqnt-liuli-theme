@@ -1064,6 +1064,7 @@
   }
   async function llResetAll() {
     try {
+      engineWallpaper?.pause();
       remoteWallpaper?.pause();
       if (window.LiuliVideoWallpaper) await window.LiuliVideoWallpaper.clearAll();
       for (const key of Object.keys(localStorage)) {
@@ -5327,9 +5328,9 @@
     b.textContent = text;
     return b;
   }
-  function llApplyWallpaper(st, fromNetwork = false) {
+  function llApplyWallpaper(st, requireSave = false) {
     const saved = saveWallpaperState(st, true);
-    if (!saved.ok && fromNetwork) return saved;
+    if (!saved.ok && requireSave) return saved;
     if (st && st.src && !getImageRatio(st.src)) {
       primeImageRatio(st.src).then(function (ratio) {
         if (!ratio || loadWallpaperState().src !== st.src) return;
@@ -5344,21 +5345,44 @@
     }
     return saved;
   }
+  function discardImportedVideo(id) {
+    window.LiuliVideoWallpaper?.remove(id).catch(() => {});
+  }
+  function applyImportedWallpaper(image, name) {
+    const previous = loadWallpaperState();
+    rememberImage(image.dataUrl, { ratio: image.ratio });
+    const saved = llApplyWallpaper({
+      src: image.dataUrl, area: null, fit: previous.fit || 'cover',
+      kind: image.videoId ? 'video' : 'image', videoId: image.videoId || null, name
+    }, true);
+    if (saved.ok && previous.videoId && previous.videoId !== image.videoId) discardImportedVideo(previous.videoId);
+    if (saved.ok && llModeAdviceRefresh) llModeAdviceRefresh();
+    return saved.ok;
+  }
   const remoteWallpaper = window.LiuliRemoteWallpaper?.create({
+    beforeChoose: () => engineWallpaper?.pause(),
     encode: src => readImageFile(src, 2560, true),
     revision: llWallpaperRev,
-    apply(image) {
-      const previous = loadWallpaperState();
-      rememberImage(image.dataUrl, { ratio: image.ratio });
-      const saved = llApplyWallpaper({
-        src: image.dataUrl, area: null, fit: previous.fit || 'cover',
-        kind: 'image', videoId: null, name: '网络壁纸'
-      }, true);
-      if (saved.ok && previous.videoId && window.LiuliVideoWallpaper) {
-        window.LiuliVideoWallpaper.remove(previous.videoId).catch(console.warn);
+    apply: image => applyImportedWallpaper(image, '网络壁纸')
+  });
+  const engineWallpaper = window.LiuliWallpaperEngine?.create({
+    beforeChoose: () => remoteWallpaper?.pause(),
+    revision: llWallpaperRev,
+    discard: discardImportedVideo,
+    async prepare(blob, type) {
+      if (type === 'video') {
+        const video = await window.LiuliVideoWallpaper.importFile(blob);
+        return { dataUrl:video.poster, ratio:video.width / video.height, videoId:video.id };
       }
-      if (saved.ok && llModeAdviceRefresh) llModeAdviceRefresh();
-      return saved.ok;
+      const url = URL.createObjectURL(blob);
+      try {
+        const image = await readImageFile(url, 2560, true);
+        if (image.over || !image.dataUrl.startsWith('data:image/jpeg;base64,')) throw new Error('format');
+        return image;
+      } finally { URL.revokeObjectURL(url); }
+    },
+    apply(image, type) {
+      return applyImportedWallpaper(image, type === 'preview' ? 'Wallpaper Engine · 预览图' : 'Wallpaper Engine');
     }
   });
   const LL_MAIN_VP_KEY = 'liuli-dsh-main-viewport';
@@ -5416,6 +5440,7 @@
     fileName.className = 'liuli-wp-filename';
     const removeBtn = llBtn('移除', 'ghost');
     removeBtn.addEventListener('click', function () {
+      engineWallpaper?.pause();
       remoteWallpaper?.pause();
       let ok = true;
       let error = '';
@@ -5444,6 +5469,7 @@
     pick.addEventListener('change', function () {
       const f = pick.files && pick.files[0];
       if (!f) return;
+      engineWallpaper?.pause();
       remoteWallpaper?.pause();
       auditWallpaper('pick', {
         file: {
@@ -5508,6 +5534,7 @@
     row.appendChild(fileName);
     row.appendChild(pick);
     block.appendChild(row);
+    engineWallpaper?.mount(host);
     remoteWallpaper?.mount(host);
     const advice = document.createElement('div');
     advice.className = 'liuli-wp-advice';
@@ -6333,6 +6360,7 @@
     '主题': ['明暗模式与跟随系统', true],
     '材质': ['透明度、模糊、泛光与阴影', true],
     '壁纸设置': ['图片、视频与显示方式', true],
+    'Wallpaper Engine': ['同步小红车，或从播放列表和本地库随机更换', true],
     '网络壁纸': ['从 HTTPS 接口获取图片并定时更换', true],
     '颜色角色': ['强调色、气泡与文字配色', true],
     '颜色来源': ['从壁纸取色或选择自定义颜色', true],

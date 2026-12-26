@@ -73,6 +73,13 @@ function createMethods(state) {
   const wc = state.wc;
   return {
     selfUid: () => wc.executeJavaScript('window.LiuliQQ.selfUid()'),
+    wallpaperEngine: args => {
+      const url = stateUrl(state);
+      if (!eligible(url) || !/^#\/(?:main|setting)(?:[/?]|$)/i.test(new URL(url).hash))
+        return { error: 'invalid' };
+      const handle = (globalThis.__liuliWallpaperEngine ??= require('./wallpaper-engine.cjs')());
+      return handle(wc, args);
+    },
     remoteWallpaper: args => {
       const url = stateUrl(state);
       if (!args?.cancel && (!eligible(url) || !/^#\/(?:main|setting)(?:[/?]|$)/i.test(new URL(url).hash))) return null;
