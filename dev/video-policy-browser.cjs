@@ -94,6 +94,81 @@ async function run(browser) {
   await playing();
   assert(await page.evaluate(() => __liuliBackgroundPerformance.suspended));
   const first = await video.evaluate(v => v.src);
+  // Exercise the two decoder failures without crashing the test GPU. Only
+  // this element's media state and the pending watchdog timer are simulated.
+  const repair = await video.evaluate(v => {
+    const schedule = window.setTimeout, cancel = window.clearTimeout;
+    const pending = new Map(), writes = [];
+    let serial = -1, clock = .12, failure = null, state = 2, stopped = false, loads = 0;
+    let buffered = true;
+    const fields = {
+      readyState: { get: () => state },
+      paused: { get: () => stopped },
+      error: { get: () => failure },
+      seeking: { get: () => false },
+      buffered: { get: () => ({length: Number(buffered), start: () => 0, end: () => .5}) },
+      currentTime: { get: () => clock, set: t => writes.push(t) },
+      load: { value: () => { loads++; failure = null; state = 4; stopped = true; } },
+      pause: { value: () => { stopped = true; } },
+      play: { value: () => { stopped = false; return Promise.resolve(); } }
+    };
+    const emit = kind => v.dispatchEvent(new Event(kind));
+    const flush = () => {
+      const callbacks = [...pending.values()];
+      pending.clear();
+      for (const fn of callbacks) fn();
+    };
+    try {
+      for (const [key, descriptor] of Object.entries(fields)) Object.defineProperty(v, key, { ...descriptor, configurable:true });
+      window.setTimeout = (fn, ms, ...args) => {
+        if (ms !== 1200) return schedule(fn, ms, ...args);
+        pending.set(serial, fn);
+        return serial--;
+      };
+      window.clearTimeout = id => { if (!pending.delete(id)) cancel(id); };
+      emit('waiting');
+      clock = .14;
+      flush(); // Progressed by itself.
+      buffered = false;
+      emit('waiting');
+      flush();
+      buffered = true;
+      emit('waiting');
+      setRule('pause');
+      flush();
+      const ignored = writes.length;
+      setRule('play');
+      emit('waiting');
+      emit('waiting');
+      const coalesced = pending.size;
+      flush();
+      emit('waiting');
+      flush(); // A stalled seek must not turn into an infinite loop.
+      const seek = writes.slice();
+      const fail = code => { failure = { code }; emit('error'); };
+      fail(MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED);
+      flush();
+      const badFormat = loads;
+      fail(MediaError.MEDIA_ERR_DECODE);
+      setRule('pause');
+      flush();
+      const paused = loads;
+      setRule('play');
+      flush();
+      const resumed = !stopped;
+      fail(MediaError.MEDIA_ERR_DECODE);
+      flush();
+      return { ignored, coalesced, seek, badFormat, paused, loads, resumed, writes };
+    } finally {
+      window.setTimeout = schedule;
+      window.clearTimeout = cancel;
+      for (const key of Object.keys(fields)) delete v[key];
+      emit('playing');
+    }
+  });
+  assert.deepEqual(repair, { ignored:0, coalesced:1, seek:[.14], badFormat:0, paused:0,
+    loads:1, resumed:true, writes:[.14,.14] });
+  assert.equal(await video.evaluate(v => v.src), first, 'repair reuses the local Blob');
   await action('pause');
   const paused = await video.evaluate(v => v.currentTime);
   for (const [speed, expected] of [[0.5, 0.5], [2, 2], [2.5, 1], [0.4, 1], ['1.5', 1], [1.25, 1.25]]) {

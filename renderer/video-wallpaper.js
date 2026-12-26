@@ -7,6 +7,7 @@
   const STORE = 'videos';
   const LIMIT = 100 * 1024 * 1024;
   const SCROLL_IDLE_MS = 220;
+  const DECODER_RECHECK_MS = 1200;
   const CONTENT_SCROLLERS = '.recent-contact, .recent-contact .q-scroll-view, ' +
     '.chat-msg-area, .chat-msg-area :is(#ml-root, .ml-root, .chat-msg-area__vlist, .ml-list, .q-scroll-view)';
   const listeners = new AbortController();
@@ -125,6 +126,7 @@
     unload();
   }
   function unload() {
+    cancelDecoderCheck();
     source = null;
     clearScrollPause();
     if (layer) {
@@ -157,17 +159,61 @@
       scroll: true
     };
   }
+  function cancelDecoderCheck() {
+    if (!source?.timer) return;
+    clearTimeout(source.timer);
+    source.timer = 0;
+  }
+  function bufferedAt(video, time) {
+    const ranges = video.buffered;
+    for (let i = 0; i < ranges.length; i++) {
+      if (ranges.start(i) <= time && time < ranges.end(i)) return true;
+    }
+    return false;
+  }
+  // A local Blob can get stuck at HAVE_CURRENT_DATA after a scroll pause.
+  // Only inspect a reported interruption, never poll healthy playback.
+  function checkDecoder(video) {
+    const request = source;
+    if (layer !== video || !request?.played || request.timer || video.ended) return;
+    const failed = video.error?.code === MediaError.MEDIA_ERR_DECODE;
+    if (failed ? request.reloaded : video.error || video.paused || video.seeking ||
+        video.readyState !== HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    const time = video.currentTime;
+    if (!failed && (request.lastSeek === time || !bufferedAt(video, time))) return;
+    request.timer = setTimeout(() => {
+      request.timer = 0;
+      if (source !== request || layer !== video || !eligible() || decision().action !== 'play' ||
+          scrollPausedUntil > performance.now() || video.ended) return;
+      if (failed) {
+        // A GPU process restart invalidates an existing decoder. Retry the
+        // same Blob once, after which the poster remains the fallback.
+        if (video.error?.code !== MediaError.MEDIA_ERR_DECODE) return;
+        request.reloaded = true;
+        video.load();
+        updateFit();
+      } else {
+        if (video.paused || video.error || video.seeking || video.currentTime !== time ||
+            video.readyState !== HTMLMediaElement.HAVE_CURRENT_DATA || !bufferedAt(video, time)) return;
+        request.lastSeek = time;
+      }
+      if (Number.isFinite(time)) video.currentTime = time;
+      if (failed) syncPlayback();
+    }, DECODER_RECHECK_MS);
+  }
   function playback(rule) {
     if (!rule.scroll && scrollPausedUntil) clearScrollPause();
     if (rule.action !== 'play') {
+      cancelDecoderCheck();
       if (!layer.paused) layer.pause();
       return;
     }
     if (scrollPausedUntil > performance.now()) return;
     if (scrollPausedUntil) clearScrollPause();
-    if (layer.paused) {
+    if (!layer.error && layer.paused) {
       layer.play().catch(() => { /* 自动播放被拒绝时保留首帧，用户操作后重试。 */ });
     }
+    if (layer.error || layer.readyState === HTMLMediaElement.HAVE_CURRENT_DATA) checkDecoder(layer);
   }
   function onContentScroll(event) {
     if (!event.isTrusted || !event.target.matches?.(CONTENT_SCROLLERS) || !eligible()) return;
@@ -175,6 +221,7 @@
     if (!rule.scroll || rule.action !== 'play') return;
     if (!scrollPausedUntil && layer.paused) return;
     scrollPausedUntil = performance.now() + SCROLL_IDLE_MS;
+    cancelDecoderCheck();
     if (!layer.paused) layer.pause();
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(() => {
@@ -242,10 +289,17 @@
     updateFit();
     // 播放失败仍用现有的图片壁纸层作为首帧兜底，不留下空白。
     video.addEventListener('playing', () => {
-      if (layer === video) document.body.setAttribute('data-liuli-video-wallpaper', '');
+      if (layer !== video) return;
+      request.played = true;
+      cancelDecoderCheck();
+      document.body.setAttribute('data-liuli-video-wallpaper', '');
     });
+    video.addEventListener('waiting', () => checkDecoder(video));
     video.addEventListener('error', () => {
-      if (layer === video) document.body.removeAttribute('data-liuli-video-wallpaper');
+      if (layer !== video) return;
+      document.body.removeAttribute('data-liuli-video-wallpaper');
+      cancelDecoderCheck();
+      checkDecoder(video);
     });
     host.appendChild(video);
     app.prepend(host);

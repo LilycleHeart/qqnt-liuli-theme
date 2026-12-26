@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.argv[2] || 'playwright');
+const { webm } = require('./video-policy-browser.cjs');
 
 const root = path.resolve(__dirname, '..');
 const pinCss = fs.readFileSync(path.join(root, 'assets/pin-groups.css'), 'utf8');
@@ -153,7 +154,7 @@ async function exerciseWallpaper(browser) {
         <div id="unrelated" class="q-scroll-view"><div class="tall"></div></div></div>`
     }));
     await page.goto('http://fixture.test/');
-    await page.evaluate(async () => {
+    await page.evaluate(async encoded => {
       // The existing wallpaper regression exercises decoding. Use a playback
       // stub here to make pause counts and the two scrollers' shared timer exact.
       const playing = new WeakSet();
@@ -168,12 +169,15 @@ async function exerciseWallpaper(browser) {
         open.onsuccess = () => {
           const db = open.result;
           const tx = db.transaction('videos', 'readwrite');
-          tx.objectStore('videos').put(new Blob(['fixture'], { type: 'video/webm' }), 'test');
+          // A fake string produces MEDIA_ERR_SRC_NOT_SUPPORTED even when
+          // play() is stubbed. Exercise the idle timer with a valid source.
+          const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+          tx.objectStore('videos').put(new Blob([bytes], { type: 'video/webm' }), 'test');
           tx.oncomplete = () => { db.close(); resolve(); };
           tx.onerror = () => reject(tx.error);
         };
       });
-    });
+    }, webm);
     await page.addScriptTag({ path: path.join(root, 'renderer/video-wallpaper.js') });
     await page.evaluate(() => LiuliVideoWallpaper.apply({ kind: 'video', videoId: 'test' }));
     const playback = () => page.evaluate(() => [document.querySelector('video').paused, plays]);
