@@ -123,6 +123,18 @@ body:is([data-liuli-scope="main"], [data-hash^="#/chat"]) .chat-msg-area .chat-m
   padding-block-end: 8px;
 }
 
+/* QQ 9.9.36 给反向消息列表预留 300000px。快速上翻越过已加载的首行
+ * 时，虚拟列表会反复切到另一端，再重建原来的行。让浏览器按已加载
+ * 的行、上下虚拟占位和整屏占位确定边界。短列表保留少量原生滚动
+ * 空间以触发翻页。禁用占位层的浏览器自动锚定，避免向前插入消息
+ * 时与 QQ 的原生修正叠加，导致原先看到的消息被整页推走。 */
+body:is([data-liuli-scope="main"], [data-hash^="#/chat"]) .chat-msg-area .chat-msg-area__vlist > #ml-root >
+  .virtual-scroll-area:is([style^="height: 300000px"], [style*="; height: 300000px"]) {
+  height: auto !important;
+  min-height: calc(100% + 2px);
+  overflow-anchor: none;
+}
+
 /* 输入卡本身就是框，里面不再套第二层框 */
 body:not([data-liuli-input-layout="native"])[data-liuli-scope="main"] .aio .chat-input-area > .msg-input {
   background: transparent !important;

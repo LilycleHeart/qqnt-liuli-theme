@@ -14,6 +14,8 @@ node --test dev/color-source-and-message-options.test.cjs dev/qq-loaded-message-
 
 ## 浏览器验证
 
+`node dev/message-scroll-boundary-browser.cjs` 在隔离页面编译主窗与独立聊天窗的实际主题规则。它覆盖分页后保留原锚点、快速反向、虚拟占位、短列表、后加载的媒体、缩放、窗口改宽，以及陌生布局保持 QQ 默认行为。对照页禁用主题后必须能复现滚动进入超长占位区。
+
 安装或提供可被 Node 解析的 `playwright`，并准备它的 Chromium，或传入已安装的 Chromium / Edge 可执行文件。`*-browser.cjs` 常用的位置参数如下，具体以脚本顶部为准：
 
 | 位置 | Node 中的位置 | 含义 |
