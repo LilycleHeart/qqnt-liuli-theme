@@ -163,6 +163,18 @@ fs.mkdirSync(artifactDir, { recursive: true });
     await page.addStyleTag({ content: css });
     await page.addScriptTag({ content: script });
     const heights = () => page.evaluate(() => ['stamped', 'divider', 'system'].map(id => document.getElementById(id).offsetHeight));
+    // The normal message layout pass identifies timestamp-only rows before
+    // the capsule CSS consumes its marker. Include that production pass.
+    const index = fs.readFileSync(path.join(__dirname, '../renderer/index.js'), 'utf8');
+    const selectors = index.slice(index.indexOf('  function elementsWithin('), index.indexOf('  function topLevelRoots('));
+    const layout = index.slice(index.indexOf('  function isImageOnlyContent('), index.indexOf('  function groupMessages('));
+    await page.addScriptTag({ content: `(() => {
+      const llModeCfg = { chatStyle: 'tim' };
+      ${selectors}
+      ${layout}
+      moveSenderIntoBubble(document.querySelector('.ml-list'));
+    })();` });
+    assert.deepEqual(await page.locator('[data-liuli-ts-only]').evaluateAll(nodes => nodes.map(n => n.parentNode.id)), ['divider']);
     assert.deepEqual(await heights(), [84, 48, 72]);
     await page.evaluate(() => window.LiuliScrollTime.setEnabled(true));
     assert.deepEqual(await heights(), [44, 0, 32], 'Only native time space, including standalone divider padding, is removed');

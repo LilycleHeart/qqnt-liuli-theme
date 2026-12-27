@@ -184,4 +184,3 @@ async function check(browser, dpr, width) {
     console.log('PASS native message scroll boundary, pagination, projections, short lists, resize, reversal and scope');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});
-

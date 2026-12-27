@@ -28,6 +28,11 @@ const readProbe = `(()=>{
   const hit=(element,key)=>{if(window.countEntryReads&&element.matches?.('.ml-item,.ml-root,.chat-msg-area,.recent-contact-item'))window.entryReads[key]=(window.entryReads[key]||0)+1;};
   for(const key of ['getBoundingClientRect','getClientRects','getAnimations']){const original=Element.prototype[key];Element.prototype[key]=function(...args){hit(this,key);return Reflect.apply(original,this,args);};}
   const originalQuerySelectorAll=Element.prototype.querySelectorAll;Element.prototype.querySelectorAll=function(selector,...args){if(selector==='.ml-item.ll-enter')hit(this,'querySelectorAll');return Reflect.apply(originalQuerySelectorAll,this,[selector,...args]);};
+  const originalByClass=Element.prototype.getElementsByClassName;
+  Element.prototype.getElementsByClassName=function(classes,...args){
+    if(classes==='ml-item ll-enter')hit(this,'entryCollection');
+    return Reflect.apply(originalByClass,this,[classes,...args]);
+  };
   const originalMessageRecord=LiuliQQ.messageRecord;LiuliQQ.messageRecord=(...args)=>{if(window.countEntryReads)window.entryRecordReads++;return originalMessageRecord(...args);};
   for(const [prototype,key] of [[HTMLElement.prototype,'offsetWidth'],[Element.prototype,'scrollHeight'],[Element.prototype,'clientHeight']]){const descriptor=Object.getOwnPropertyDescriptor(prototype,key);Object.defineProperty(prototype,key,{...descriptor,get(){hit(this,key);return descriptor.get.call(this);}});}
   window.startEntryReads=()=>{window.entryReads={};window.entryRecordReads=0;window.countEntryReads=true;};window.stopEntryReads=()=>{window.countEntryReads=false;const result={...window.entryReads};if(window.entryRecordReads)result.messageRecord=window.entryRecordReads;return result;};
@@ -156,7 +161,8 @@ async function settled(page) { await page.evaluate(() => new Promise(resolve => 
         await page.evaluate(()=>startEntryReads());
         await page.locator('.ml-root').evaluate(node=>{for(let i=0;i<16;i++)node.dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:100}));});
         const chatScrollReads=await page.evaluate(()=>stopEntryReads());
-        assert.equal(chatScrollReads.querySelectorAll||0,1,'The chat-wide entry scan should run only when a scroll burst begins');
+        assert.equal((chatScrollReads.querySelectorAll||0)+(chatScrollReads.entryCollection||0),1,
+          'The chat-wide entry scan should run only when a scroll burst begins');
         report.cases.push('Repeated chat wheel events cancel entries only once per scroll burst');
       }
       await page.evaluate(() => {const area=document.querySelector('.chat-msg-area');area.setAttribute('data-ll-switching','');window.coldEnter([...area.querySelectorAll('.ml-item')].slice(-2));});

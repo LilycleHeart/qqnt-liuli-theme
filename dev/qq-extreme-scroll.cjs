@@ -22,7 +22,72 @@ async function rpc(route, body) {
   return data;
 }
 
-function bind(token, visibleOnly, latest) {
+// Serialized into the QQ renderer alongside bind(). Keep all row keys, DOM
+// identities and event objects private to one run. Only numbers leave the page.
+function createProgressTracker() {
+  let index, first, last;
+  const keys = new Set(), nodes = new WeakSet(), pending = [];
+
+  // QQ's loaded sequence is oldest first, even in the column-reverse scroller.
+  // A shared row moves from i to i+k when k older rows are prepended. Check
+  // every overlapping key before accepting k, including after tail eviction.
+  function advance(entries) {
+    const count = entries?.length;
+    const head = entries?.[0]?.id, tail = entries?.[count-1]?.id;
+    if (!count || !head || !tail) return null;
+    if (index?.size === count && first === head && last === tail) return 0;
+    const next = new Map();
+    let shift, shared = 0;
+    for (let i = 0; i < count; i++) {
+      const key = entries[i]?.id;
+      if (!key || next.has(key)) return null;
+      next.set(key, i);
+      const prior = index?.get(key);
+      if (prior === undefined) continue;
+      if (shift !== undefined && i-prior !== shift) return null;
+      shift = i-prior;
+      shared++;
+    }
+    if (index) {
+      if (shared < 2) return null;
+      const overlap = Math.min(count, index.size+shift) - Math.max(0, shift);
+      if (shared !== overlap) return null;
+    }
+    first = head;
+    last = tail;
+    index = next;
+    return shift ?? 0;
+  }
+
+  function changes(records) {
+    let distinct = 0, rebuilt = 0, moved = 0, missing = 0, removed = 0;
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (!node.classList?.contains('ml-item')) continue;
+        const key = node.id;
+        if (!key) missing++;
+        else if (!keys.has(key)) distinct++;
+        else if (nodes.has(node)) moved++;
+        else rebuilt++;
+        if (key) keys.add(key);
+        nodes.add(node);
+      }
+      for (const node of record.removedNodes) if (node.classList?.contains('ml-item')) removed++;
+    }
+    return [distinct, rebuilt, moved, missing, removed];
+  }
+
+  // A capture listener runs before other handlers can preventDefault(). Read
+  // their final decision after dispatch and release the references each frame.
+  function wheel(event, sample) { pending.push([event, sample]); }
+  function flush() {
+    for (const [event, sample] of pending) sample[3] = Number(event.defaultPrevented);
+    pending.length = 0;
+  }
+  return {advance, changes, wheel, flush};
+}
+
+function bind(token, visibleOnly, latest, scrollPositions, createProgressTracker) {
   const el = document.querySelector('.chat-msg-area #ml-root');
   const list = el?.querySelector('.ml-list');
   const selected = () => document.querySelector('.recent-contact .viewport-list__inner .recent-contact-item--selected') ||
@@ -39,7 +104,9 @@ function bind(token, visibleOnly, latest) {
   const top = el.scrollTop;
   const unread = () => !!target.querySelector('.q-badge-sub,[class*=unread],[class*=badge-num],[class*=badge-dot],[class*=at-me],[class*=draft]');
   const toLatest = () => el.closest('.chat-msg-area')?.querySelector('.chat-msg-area__tip--bottom .downward');
-  if (latest && (top!==0 || toLatest() || unread() || window.LiuliQQ?.contactType?.(target)!==2))
+  // Chromium can report 0.6666666865 CSS px at the bottom at 150% DPI.
+  // Allow one device pixel of rounding. Still verify the visible rows.
+  if (latest && (Math.abs(top)*devicePixelRatio>1.01 || toLatest() || unread() || window.LiuliQQ?.contactType?.(target)!==2))
     return 'Start at the latest message of a read group for --latest';
   const rect = el.getBoundingClientRect();
   const x = Math.round((rect.left + rect.right) / 2), y = Math.round((rect.top + rect.bottom) / 2);
@@ -56,6 +123,7 @@ function bind(token, visibleOnly, latest) {
     if (!names.has(node.id)) names.set(node.id,names.size+1);
     return names.get(node.id);
   }
+  const entries = () => window.LiuliQQ?.loadedMessageSequence?.(el)?.entries;
   function position() {
     const rows = list.querySelectorAll('.ml-item');
     // QQ varies the off-screen overscan independently of the visible rows.
@@ -63,13 +131,16 @@ function bind(token, visibleOnly, latest) {
       const r=row.getBoundingClientRect();
       return r.height && r.bottom>rect.top+1 && r.top<rect.bottom-1;
     });
+    const history = entries();
+    const visibleKey = inView[0]?.id;
+    const visibleIndex = history?.findIndex(entry => entry.id === visibleKey);
     return {top:el.scrollTop, rows:rows.length, first:ordinal(inView[0]), last:ordinal(inView.at(-1)),
-      history:window.LiuliQQ?.loadedMessageSequence?.(el)?.entries?.length??null};
+      history:history?.length??null, visibleIndex:visibleIndex>=0 ? visibleIndex : null};
   }
   const initial = position();
   const controller = new AbortController();
   const opts = { capture:true, passive:true, signal:controller.signal };
-  let gone = '', takeover = false, frame, data, monitor, longFrames, override, lease, preflight;
+  let gone = '', takeover = false, frame, data, monitor, longFrames, override, lease, preflight, tracker;
   function valid() {
     return !gone && el.isConnected && list.isConnected && target === selected() &&
       target.getAttribute('data-contact-id')===contact && !document.hidden && document.hasFocus()===focused;
@@ -84,9 +155,10 @@ function bind(token, visibleOnly, latest) {
     cancelAnimationFrame(frame);
     monitor?.disconnect();
     longFrames?.disconnect();
-    data = null;
+    data = tracker = null;
     restorePolicy();
-    if (!takeover && el.isConnected && selected() === target) el.scrollTop = top;
+    if (!takeover && el.isConnected && selected() === target &&
+        target.getAttribute('data-contact-id')===contact) el.scrollTop = top;
   }
   function close() {
     reset();
@@ -111,9 +183,12 @@ function bind(token, visibleOnly, latest) {
     if (!valid()) return gone || 'window or conversation changed';
     if (latest && unread()) return 'unread messages or a draft appeared';
     if (localStorage.getItem('liuli-video-playback') !== originalStorage) return 'playback settings changed';
-    if (!el.contains(document.elementFromPoint(x,y))) return 'message area obstructed';
+    // While recording, check the trusted event target instead of forcing a
+    // synchronous hit test (and possibly layout) on every guard poll.
+    if (!data && !el.contains(document.elementFromPoint(x,y))) return 'message area obstructed';
     if (video && video !== document.getElementById('liuli-video-wallpaper')) return 'video replaced';
     if (video?.error) return 'video playback error '+video.error.code;
+    if (data && override && original().action!=='play') data.independentPause=true;
     renew();
     return '';
   }
@@ -160,8 +235,12 @@ function bind(token, visibleOnly, latest) {
     if(!before.rows||Math.abs(before.top-top)>4)return 'starting position was not restored';
     if(latest&&(!initial.first||!initial.last||before.first!==initial.first||before.last!==initial.last))
       return 'Visible rows changed before measurement';
+    tracker = createProgressTracker();
+    if (tracker.advance(entries()) === null || before.visibleIndex === null)
+      return 'Loaded history or initial visible anchor unavailable';
     const now=performance.now();
-    data={wallStart:Date.now(),before,mediaBefore:media(),wheel:[],scroll:[],frames:[],adds:0,removes:0,blank:0,playing:0,paused:0};
+    data={wallStart:Date.now(),before,mediaBefore:media(),wheel:[],scroll:[],frames:[],
+      steps:[],rowChanges:[],blank:0,playing:0,paused:0,activePlaying:0,activePaused:0};
     const d=data;
     if (window.PerformanceObserver?.supportedEntryTypes?.includes('long-animation-frame')) {
       // Keep only timings. Source URLs, function names and event targets
@@ -178,48 +257,70 @@ function bind(token, visibleOnly, latest) {
       longFrames.observe({type:'long-animation-frame'});
     }
     monitor=new MutationObserver(records=>{
-      for(const r of records) {
-        for(const node of r.addedNodes)if(node.classList?.contains('ml-item'))d.adds++;
-        for(const node of r.removedNodes)if(node.classList?.contains('ml-item'))d.removes++;
+      if(data!==d||!d.wheel.length)return;
+      const counts = tracker.changes(records);
+      if (counts.some(Boolean)) {
+        d.rowChanges.push([Math.round(performance.now()-now), ...counts]);
+        sampleHistory();
       }
     });
-    monitor.observe(list,{childList:true,subtree:true});
+    monitor.observe(list,{childList:true});
     const tick=t=>{
       if(data!==d)return;
       if(!valid()){gone=gone||'conversation or focus changed';reset();return}
+      tracker.flush();
+      sampleHistory();
       d.frames.push(Math.round((t-now)*10)/10);
       if(!list.childElementCount)d.blank++;
-      if(video)video.paused?d.paused++:d.playing++;
+      if(video&&d.wheel.length)video.paused?d.activePaused++:d.activePlaying++;
       frame=requestAnimationFrame(tick);
     };
     d.zero=now;
     frame=requestAnimationFrame(tick);
     return '';
   }
+  function sampleHistory() {
+    // After losing the overlap we cannot reconstruct the omitted distance.
+    if (data.steps.at(-1)?.[1] === null) return;
+    const delta = tracker.advance(entries());
+    if (delta !== 0) data.steps.push([Math.round(performance.now()-data.zero), delta]);
+  }
   window.addEventListener('wheel',e=>{
     if(!data||!e.isTrusted)return;
     if(!el.contains(e.target)||e.deltaY>=0||e.deltaMode!==0){gone='unexpected wheel direction or target';takeover=true;reset();return}
-    data.wheel.push([Math.round(performance.now()-data.zero),Math.round(-e.deltaY),Math.max(0,Math.round(performance.now()-e.timeStamp))]);
+    const event = [Math.round(performance.now()-data.zero),Math.round(-e.deltaY),Math.max(0,Math.round(performance.now()-e.timeStamp))];
+    // Only score playback between trusted wheel events. The tail used for
+    // anchor verification can include intentional video resumption.
+    if(video){
+      data.mediaAfter=media();
+      if(!data.wheel.length)data.mediaBefore=data.mediaAfter;
+      data.paused=data.activePaused;
+      data.playing=data.activePlaying;
+    }
+    data.wheel.push(event);
+    tracker.wheel(e,event);
   },opts);
   el.addEventListener('scroll',e=>{
     if(!data||!e.isTrusted||e.target!==el)return;
-    data.scroll.push([Math.round(performance.now()-data.zero),Math.round(el.scrollTop)]);
+    data.scroll.push([Math.round(performance.now()-data.zero),scrollPositions?Math.round(el.scrollTop):null]);
   },opts);
   function end() {
     const reason=guard();
     if(reason||!data)throw Error(reason||'missing capture');
     const d=data;
     cancelAnimationFrame(frame);monitor.disconnect();longFrames?.disconnect();
+    tracker.flush();
+    sampleHistory();
     d.after=position();
-    d.mediaAfter=media();
+    d.mediaAfter??=media();
     d.wallEnd=Date.now();
-    data=null;
+    data=tracker=null;
     return d;
   }
   const env={focused,policy:original?.().reason,qq:window.LiuliHost?.info?.versions?.qqnt,theme:window.LiuliHost?.info?.themeVersion,
     width:innerWidth,height:innerHeight,dpr:devicePixelRatio,viewport:[rect.width,rect.height],
     video:video&&[video.videoWidth,video.videoHeight,video.playbackRate],reverse,x,y,initial};
-  window.__liuliExtreme={token,guard,prepare,start,end,finish,position,close};
+  window.__liuliExtreme={token,guard,prepare,start,end,finish,position,media,close};
   return env;
 }
 
@@ -244,18 +345,64 @@ function summary(d,pause,inputs,environment,counters,secondsRequested=profile.se
   const frames=d.frames.filter(t=>t>=first&&t<=end);
   const gaps=frames.slice(1).map((t,i)=>t-frames[i]);
   const delivered=wheel.reduce((n,w)=>n+w[1],0);
-  const seconds=Array.from({length:Math.ceil(ms/1000)},(_,i)=>{
-    const inBin=t=>t[0]>=first+i*1000&&t[0]<first+(i+1)*1000;
-    const events=scroll.filter(inBin),w=wheel.filter(inBin);
-    return {wheels:w.length,scrolls:events.length,px:w.reduce((n,v)=>n+v[1],0)};
-  });
-  const whole=seconds.slice(0,Math.floor(ms/1000));
+  const cancelled=wheel.filter(w=>w[3]);
+  const seconds=Array.from({length:Math.ceil(ms/1000)},()=>({
+    wheels:0,scrolls:0,px:0,historyRows:0,addedRows:0,distinctRows:0,repeatedRows:0
+  }));
+  const bin=t=>seconds[Math.min(seconds.length-1,Math.floor((t-first)/1000))];
+  for (const [t,px] of wheel) {
+    const sec=bin(t);
+    sec.wheels++;
+    sec.px+=px;
+  }
+  const rows={distinct:0,sameKeyNewNode:0,sameNode:0,missingKey:0};
+  let adds=0,removes=0;
+  for (const [t,distinct,rebuilt,moved,missing,removed] of d.rowChanges) {
+    if (t<first || t>end) continue;
+    const sec=bin(t), count=distinct+rebuilt+moved+missing;
+    adds+=count;
+    removes+=removed;
+    sec.addedRows+=count;
+    sec.distinctRows+=distinct;
+    sec.repeatedRows+=rebuilt;
+    rows.distinct+=distinct;
+    rows.sameKeyNewNode+=rebuilt;
+    rows.sameNode+=moved;
+    rows.missingKey+=missing;
+  }
+  const history={advanced:0,retreated:0,net:0,peak:0,longestStallMs:0,
+    discontinuities:0,beforeInput:0,afterInput:0,visibleAdvance:null};
+  let lastProgress=first;
+  for (const [t,delta] of d.steps) {
+    if (delta===null) { history.discontinuities++; continue; }
+    if (t<first) { history.beforeInput+=delta; continue; }
+    if (t>end) { history.afterInput+=delta; continue; }
+    if (delta>0) history.advanced+=delta;
+    else history.retreated-=delta;
+    history.net+=delta;
+    // A → B → A must not repeatedly earn credit for revisiting the same page.
+    if (history.net>history.peak) {
+      bin(t).historyRows+=history.net-history.peak;
+      history.peak=history.net;
+      history.longestStallMs=Math.max(history.longestStallMs,t-lastProgress);
+      lastProgress=t;
+    }
+  }
+  history.longestStallMs=Math.max(history.longestStallMs,end-lastProgress);
+  if (!history.discontinuities && before.visibleIndex!=null && after.visibleIndex!=null) {
+    history.visibleAdvance=before.visibleIndex+history.beforeInput+history.net+history.afterInput-after.visibleIndex;
+  }
+  const positions=scroll[0]?.[1]!=null;
   let advanced=0,adjusted=0,last=before.top;
-  for(const [,top] of scroll) {
+  for(const [t,top] of scroll) {
+    if(t<first||t>end)continue;
+    bin(t).scrolls++;
+    if(!positions)continue;
     if(last>=top)advanced+=last-top;
     else adjusted+=top-last;
     last=top;
   }
+  const whole=seconds.slice(0,Math.floor(ms/1000));
   const fps=gaps.length?1000*gaps.length/(frames.at(-1)-frames[0]):0;
   const decoded=mediaAfter?.decoded!=null&&mediaBefore?.decoded!=null?mediaAfter.decoded-mediaBefore.decoded:null;
   const stats=resources(counters,d.wallStart+first,d.wallStart+end);
@@ -268,19 +415,28 @@ function summary(d,pause,inputs,environment,counters,secondsRequested=profile.se
   }
   const why=[];
   if(!wheel.length||wheel.some(w=>w[1]<=0)||delivered<inputs*profile.delta*.9)why.push('wheel delivery');
+  if(cancelled.length)why.push('wheel cancelled');
   if(ms<secondsRequested*1000-100||delivered*1000/ms<minimumPixelsPerSecond||
     whole.some(s=>s.px<minimumPixelsPerSecond))why.push('insufficient sustained input');
-  if(scroll.length<10||advanced<environment.viewport[1]*10||whole.some(s=>!s.wheels||!s.scrolls))why.push('boundary or stalled scrolling');
-  if(d.adds===0&&d.removes===0)why.push('no virtualized row changes');
+  if(scroll.length<10||(positions&&advanced<environment.viewport[1]*10)||
+    whole.some(s=>!s.wheels||!s.scrolls))why.push('boundary or stalled scrolling');
+  if(!adds||whole.some(s=>!s.distinctRows))why.push('no fresh virtualized rows');
+  if(history.discontinuities)why.push('history discontinuity');
+  if(history.net<=0||history.longestStallMs>1000||whole.some(s=>!s.historyRows))why.push('stalled history');
+  if(history.visibleAdvance===null||history.visibleAdvance<=0)why.push('no visible history advance');
   if(!gaps.length)why.push('no rendering callbacks');
   if(pause!==null) {
-    if(!mediaBefore||!mediaAfter||decoded===null||decoded<0 ||
-        (pause ? d.paused<.9*d.frames.length||decoded>ms/1000*5 : d.playing<.9*d.frames.length||decoded<ms/1000*5))
+    if(d.independentPause)why.push('independent pause rule active');
+    const samples=d.playing+d.paused;
+    if(!samples||!mediaBefore||!mediaAfter||decoded===null||decoded<0 ||
+        (pause ? d.paused<.9*samples||decoded>ms/1000*5 : d.playing<.9*samples||decoded<ms/1000*5))
       why.push('video state');
   }
   return {pause,valid:!why.length,why,ms,inputs,wheels:wheel.length,delivered,scrolls:scroll.length,
+    cancelledWheels:cancelled.length,cancelledPixels:cancelled.reduce((n,w)=>n+w[1],0),
     deliveredPerSecond:Math.round(delivered*1000/ms),net:Math.round(before.top-after.top),
-    advanced:Math.round(advanced),adjusted:Math.round(adjusted),adds:d.adds,removes:d.removes,
+    advanced:positions?Math.round(advanced):null,adjusted:positions?Math.round(adjusted):null,
+    adds,removes,rows,history,
     before,after,seconds,decoded,videoDrop:mediaAfter&&mediaAfter.dropped-mediaBefore.dropped,
     frames:gaps.length,rafHz:round(fps),p50:round(pct(gaps,.5)),p95:round(pct(gaps,.95)),p99:round(pct(gaps,.99)),
     worst:round(Math.max(0,...gaps)),wheelP95:pct(wheel.map(w=>w[2]),.95),
@@ -304,6 +460,7 @@ async function main(){
   const seconds=Number(process.argv.find(x=>x.startsWith('--seconds='))?.split('=')[1]??profile.seconds);
   if(!Number.isInteger(seconds)||seconds<profile.seconds||seconds>60)throw Error('Use --seconds=15 to --seconds=60');
   const visibleOnly=process.argv.includes('--visible');
+  const scrollPositions=process.argv.includes('--scroll-positions');
   const latest=process.argv.includes('--latest');
   const warm=process.argv.includes('--warmup');
   const pairs=Number(process.argv.find(x=>x.startsWith('--pairs='))?.split('=')[1]??4);
@@ -314,19 +471,20 @@ async function main(){
   const target=names[0].id,token=randomUUID(),slot='window.__liuliExtreme';
   const ev=async code=>(await rpc('/eval',{target,code,timeout:9000})).value;
   const call=(name,arg)=>ev(slot+'?.token==='+JSON.stringify(token)+' ? '+slot+'.'+name+'('+JSON.stringify(arg??null)+') : null');
-  const report={profile:{...profile,seconds},at:new Date().toISOString(),runs:[]};
+  const report={profile:{...profile,seconds,scrollPositions},at:new Date().toISOString(),runs:[]};
   const out=path.resolve(process.argv.find(x=>x.startsWith('--out='))?.slice(6)||('qq-extreme-'+token+'.json'));
   if(fs.existsSync(out))throw Error('Choose a new output path');
   const log=()=>fs.writeFileSync(out,JSON.stringify(report,null,2));
   const stats=meter();
-  let cancelled=false;
+  let cancelled=false, restoring=null;
   const cancel=()=>{cancelled=true};
   process.once('SIGINT',cancel);
   try{
     for(let i=0;i<50&&!stats.rows.length;i++)await sleep(200);
     if(!visibleOnly&&!(await rpc('/activate',{target})).focused)throw Error('QQ main window did not focus');
     await sleep(650);
-    const environment=await ev('('+bind.toString()+')('+[token,visibleOnly,latest].map(v=>JSON.stringify(v)).join(',')+')');
+    const args=[token,visibleOnly,latest,scrollPositions].map(v=>JSON.stringify(v));
+    const environment=await ev('('+bind.toString()+')('+args.join(',')+','+createProgressTracker.toString()+')');
     if(!environment||typeof environment==='string')throw Error(environment||'No bridge');
     report.environment=environment;
     console.log('Extreme upward scroll',JSON.stringify(environment));
@@ -375,7 +533,7 @@ async function main(){
       const s=summary(raw,pause,inputs,environment,stats.rows,seconds);
       s.warmup=warm&&index===0;
       report.runs.push(s);
-      console.log(index+1,JSON.stringify({...s,seconds:undefined}));
+      restoring=s;
       if(latest)await sleep(350);
       const finish=await call('finish');
       if(finish!=='')throw Error(finish||'lost conversation');
@@ -399,13 +557,33 @@ async function main(){
       }
       s.sameStartRows=!!environment.initial.first&&!!environment.initial.last&&
         s.before.first===environment.initial.first&&s.before.last===environment.initial.last;
+      s.restoredPosition=report.restored;
       s.restoredRows=!!environment.initial.first&&!!environment.initial.last&&
         report.restored?.first===environment.initial.first&&report.restored?.last===environment.initial.last;
-      log();
+      const restoredGuard=await call('guard');
+      if(restoredGuard!=='')throw Error(restoredGuard||'lost conversation during restore');
       if(Math.abs(report.restored?.top-environment.initial.top)>4)throw Error('Chat position did not reset');
       if(latest&&!s.restoredRows)throw Error('Original visible rows could not be restored');
+      if(pause!==null){
+        const initial=await call('media');
+        for(let tries=0;tries<8;tries++){
+          await sleep(250);
+          const reason=await call('guard');
+          if(reason!=='')throw Error(reason||'lost conversation');
+          const current=await call('media');
+          if(current&&!current.paused&&current.total>initial?.total){s.resumed=true;break}
+        }
+        if(!s.resumed)throw Error('Wallpaper playback did not resume after scroll');
+      }
+      restoring=null;
+      log();
+      console.log(index+1,JSON.stringify({...s,seconds:undefined}));
     }
   }catch(error){
+    if(restoring){
+      restoring.valid=false;
+      restoring.why.push('restore incomplete');
+    }
     report.interrupted=error.message;
     throw error;
   }finally{
@@ -415,5 +593,5 @@ async function main(){
   console.log(out);
   if(report.runs.some(s=>!s.valid&&!s.warmup))process.exitCode=2;
 }
-module.exports={profile,summary,resources};
+module.exports={profile,summary,resources,createProgressTracker};
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
