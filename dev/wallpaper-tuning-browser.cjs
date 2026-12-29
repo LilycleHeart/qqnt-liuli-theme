@@ -116,6 +116,13 @@ async function run(browser) {
   await page.waitForFunction(() => !document.querySelector('.liuli-wall-tuning').open);
   assert.equal(await filter(), 'brightness(0.5)', 'leaving a tab drops its draft');
   await page.evaluate(() => { document.querySelector('.liuli-tabpage').hidden = false; });
+  // No event loop turn between opening the editor and leaving the tab.
+  await panel.evaluate(el => {
+    el.open = true;
+    el.closest('.liuli-tabpage').hidden = true;
+  });
+  await page.waitForFunction(() => !document.querySelector('.liuli-wall-tuning').open);
+  await page.evaluate(() => { document.querySelector('.liuli-tabpage').hidden = false; });
   await summary.click();
   await range('亮度').press('End');
   await range('亮度').press('Escape');

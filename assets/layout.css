@@ -1233,49 +1233,135 @@ body[data-liuli-av] .liuli-top-hint,
 body[data-liuli-av] #liuli-input-overlay {
   display: none !important;
 }
-/* 迷你窗保持透明窗口宿主，只给内部内容卡片应用主题材质。 */
-body[window-name="MiniFishingWindow"] .mini-fishing-shell {
-  background-color: var(--ll-surface-low, #1d1b16) !important;
+/* QQ 保留 15px 的透明窗口边缘。底色与壁纸共用一层，原生背景透明度只生效一次。 */
+body[data-liuli-mini-shell] .mini-fishing-shell {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: transparent !important;
   border: 1px solid rgba(var(--ll-specular, 255, 255, 255), 0.14) !important;
   border-radius: 14px !important;
-  box-shadow: var(--ll-shadow-float, 0 8px 24px rgba(0, 0, 0, 0.3)) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-body[window-name="MiniFishingWindow"] .mini-fishing-shell__titlebar,
-body[window-name="MiniFishingWindow"] .mini-fishing-shell__body {
+body[data-liuli-mini-shell] .mini-fishing-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--ll-surface-low);
+  opacity: var(--mini-fishing-background-opacity, 1);
+}
+body[data-liuli-mini-wallpaper] .mini-fishing-shell::before {
+  --ll-mini-veil: rgba(var(--ll-veil-rgb, var(--ll-scrim-rgb)), var(--ll-wallpaper-dim, 0.18));
+  background-image: linear-gradient(var(--ll-mini-veil), var(--ll-mini-veil)), var(--ll-mini-image);
+  background-repeat: no-repeat;
+  background-size: 100% 100%, var(--ll-mini-size, cover);
+  background-position: center, var(--ll-mini-position, center);
+}
+body[data-liuli-mini-shell] .mini-fishing-shell__titlebar,
+body[data-liuli-mini-shell] .mini-fishing-shell__body,
+body[data-liuli-mini-shell] .mini-fishing-conversation {
   background: transparent !important;
 }
-body[window-name="MiniFishingWindow"] .mini-fishing-window-controls__button:not(:disabled) {
+body[data-liuli-mini-shell] .mini-fishing-window-controls__button:not(:disabled) {
   color: var(--ll-on-glass-2, #cec6b4) !important;
 }
-body[window-name="MiniFishingWindow"] .mini-fishing-window-controls__button:hover:not(:disabled) {
+body[data-liuli-mini-shell] .mini-fishing-window-controls__button:hover:not(:disabled) {
   background-color: rgba(var(--ll-brand-rgb, 120, 170, 255), 0.16) !important;
   color: var(--ll-brand, #78aaff) !important;
 }
-body[window-name="MiniFishingWindow"] .mini-fishing-window-controls__button--close:hover {
+body[data-liuli-mini-shell] .mini-fishing-window-controls__button--close:hover:not(:disabled) {
   background-color: rgba(var(--ll-danger-rgb, 255, 180, 171), 0.16) !important;
   color: var(--ll-danger, #ffb4ab) !important;
 }
-body[window-name="MiniFishingWindow"] .mini-fishing-empty__drop-zone {
+body[data-liuli-mini-shell] .mini-fishing-empty__drop-zone {
   border-color: rgba(var(--ll-on-glass-rgb, 232, 226, 217), 0.28) !important;
 }
-body[window-name="MiniFishingWindow"] .mini-fishing-empty__divider-line {
+/* 三个 72px 入口加间距需要 232px，原版最小窗口只有 228px。窄窗按可用宽度平分。 */
+body[data-liuli-mini-shell] .mini-fishing-empty__content {
+  padding-inline: clamp(12px, 7vw, 28px) !important;
+  padding-top: clamp(8px, 100vh - 408px, 64px) !important;
+}
+body[data-liuli-mini-shell] .mini-fishing-empty__icon {
+  width: clamp(32px, 100vh - 308px, 100px) !important;
+  height: clamp(32px, 100vh - 308px, 100px) !important;
+}
+body[data-liuli-mini-shell] .mini-fishing-empty__entries {
+  grid-template-columns: repeat(3, minmax(0, 72px)) !important;
+  justify-content: center;
+}
+body[data-liuli-mini-shell] .mini-fishing-content-entry-card:only-child {
+  grid-column: 2;
+}
+body[data-liuli-mini-shell] .mini-fishing-empty__divider-line {
   background-color: rgba(var(--ll-on-glass-rgb, 232, 226, 217), 0.24) !important;
 }
-body[window-name="MiniFishingWindow"] .mini-fishing-empty__divider-text,
-body[window-name="MiniFishingWindow"] .mini-fishing-content-entry-card__label {
+body[data-liuli-mini-shell] .mini-fishing-empty__divider-text,
+body[data-liuli-mini-shell] .mini-fishing-content-entry-card__label {
   color: var(--ll-on-glass-2, #cec6b4) !important;
 }
-body[window-name="MiniFishingWindow"] .mini-fishing-content-entry-card {
+body[data-liuli-mini-shell] .mini-fishing-content-entry-card {
+  box-sizing: border-box;
+  width: 100% !important;
+  min-width: 0;
   border: 1px solid rgba(var(--ll-specular, 255, 255, 255), 0.08) !important;
   background-color: rgba(var(--ll-acrylic-high, 63, 74, 92), 0.58) !important;
   color: var(--ll-on-glass, #e8e2d9) !important;
 }
-body[window-name="MiniFishingWindow"] .mini-fishing-content-entry-card:hover,
-body[window-name="MiniFishingWindow"] .mini-fishing-content-entry-card:focus-visible {
+body[data-liuli-mini-shell] .mini-fishing-content-entry-card:hover,
+body[data-liuli-mini-shell] .mini-fishing-content-entry-card:focus-visible {
   border-color: rgba(var(--ll-brand-rgb, 120, 170, 255), 0.42) !important;
   background-color: rgba(var(--ll-brand-rgb, 120, 170, 255), 0.16) !important;
+}
+/* 发送按钮属于前景控件。背景完全透明时仍保留按钮底色和 QQ 的禁用语义。 */
+body[data-liuli-mini-shell] .mini-fishing-composer__send {
+  box-sizing: border-box;
+  flex: none;
+  min-width: max-content;
+  white-space: nowrap;
+  color: var(--ll-on-brand) !important;
+  background: var(--ll-brand) !important;
+}
+body[data-liuli-mini-shell] .mini-fishing-composer__send:hover {
+  background: var(--ll-brand-hover) !important;
+}
+body[data-liuli-mini-shell] .mini-fishing-composer__send:active {
+  background: var(--ll-brand-pressed) !important;
+}
+body[data-liuli-mini-shell] .mini-fishing-composer__send:is(.mini-fishing-composer__send--disabled, :disabled, [aria-disabled="true"]) {
+  opacity: 1 !important;
+  background: var(--ll-surface-highest) !important;
+  color: var(--ll-on-glass-2) !important;
+}
+/* 透明度浮窗只有 QQ 复制来的样式表，没有父窗口的 body 属性。 */
+.mini-fishing-aux-overlay__panel:has(.mini-fishing-slider) {
+  background: var(--ll-popup-bg) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ll-on-glass) 12%, transparent),
+    0 5px 14px rgba(0, 0, 0, 0.18) !important;
+}
+.mini-fishing-aux-overlay__panel .mini-fishing-aux-overlay__slider-label {
+  color: var(--ll-on-glass) !important;
+}
+.mini-fishing-aux-overlay__panel .mini-fishing-slider {
+  --brand_standard: var(--ll-brand);
+  --fill_standard_primary: color-mix(in srgb, var(--ll-on-glass) 24%, transparent);
+}
+.mini-fishing-aux-overlay__panel .mini-fishing-slider__rail::before,
+.mini-fishing-aux-overlay__panel .mini-fishing-slider__track {
+  border-radius: 4px;
+}
+.mini-fishing-aux-overlay__panel .mini-fishing-slider__thumb {
+  width: 14px !important;
+  height: 14px !important;
+  border: 3px solid var(--ll-brand) !important;
+  border-radius: 50% !important;
+  background: var(--ll-popup-bg) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16) !important;
+}
+.mini-fishing-aux-overlay__panel .mini-fishing-slider__rail:is(:hover, .mini-fishing-slider__rail--dragging) .mini-fishing-slider__thumb {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ll-brand) 16%, transparent) !important;
 }
 body:is([data-hash^="#/mini-fishing"], [window-name^="MiniFishing"], [data-liuli-mini-fishing], [data-hash^="#/toast-msg"], [data-hash^="#/tray-notification"]) #app {
   isolation: auto !important;

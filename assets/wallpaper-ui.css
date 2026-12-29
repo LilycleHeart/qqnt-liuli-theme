@@ -251,6 +251,24 @@ body[data-liuli-dark='1'] .liuli-embedded {
   font-weight: 600;
 }
 .liuli-wall-current .liuli-wp-note, .liuli-wall-current .liuli-wp-advice { grid-column: 1 / -1; }
+.liuli-wall-current [data-liuli-setting="miniWindowWallpaper"] {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 12px 10px 9px;
+  border-top: 1px solid var(--wp-rule);
+}
+.liuli-wall-current [data-liuli-setting="miniWindowWallpaper"] > span { flex: 1 1 190px; font-weight: 550; }
+.liuli-wall-current [data-liuli-setting="miniWindowWallpaper"] small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.55;
+  font-weight: 400;
+  color: var(--wp-muted);
+}
+.liuli-wall-current [data-liuli-setting="miniWindowWallpaper"] > .liuli-seg { width: 112px; flex-shrink: 0; }
 .liuli-wall-current.is-expanded { display: flex; flex-direction: column; }
 .liuli-wall-current.is-expanded .liuli-wall-picture { min-height: 0; }
 .liuli-wall-current.is-expanded .liuli-wp-preview-host { position: relative; padding: 3px; }

@@ -113,13 +113,23 @@
         if (isMini) body.dataset.liuliMiniFishing = '1';
         else delete body.dataset.liuliMiniFishing;
       }
+      // Only the actual mini window can paint a wallpaper. Its pool, opacity
+      // popup, notifications and AV surfaces all need a transparent host.
+      const name = body.getAttribute('window-name');
+      const miniShell = !excluded && route === '#/mini-fishing' && (!name || name === 'MiniFishingWindow');
+      const changedShell = miniShell !== (body.dataset.liuliMiniShell === '1');
+      if (changedShell) {
+        if (miniShell) body.dataset.liuliMiniShell = '1';
+        else delete body.dataset.liuliMiniShell;
+        syncMiniPanelPalette();
+      }
       const scope = excluded ? 'boot' : /^#\/setting(?:\/|$)/.test(route) ? 'setting' :
         /^#\/main(?:\/|$)/.test(route) ? 'main' : 'aux';
       if (body.dataset.liuliScope !== scope) {
         body.dataset.liuliScope = scope;
         window.dispatchEvent(new Event('liuli-scope'));
       }
-      if ((changed || hadMini !== isMini) && typeof llWpLast !== 'undefined' && llWpLast !== null)
+      if ((changed || changedShell || hadMini !== isMini) && typeof llWpLast !== 'undefined' && llWpLast !== null)
         renderWallpaper(llWpLast);
       if (typeof syncActiveThemeCss === 'function') syncActiveThemeCss();
       const auxId = 'liuli-aux-motion-style';
@@ -345,6 +355,26 @@
       '--ll-warn': mcu.hexFromArgb(isDark ? s.tertiaryContainer : s.tertiary)
     };
   }
+  // QQ mirrors stylesheets into its about:blank slider popup, but omits
+  // body.style and window-name. Share only the theme colors that panel needs.
+  function syncMiniPanelPalette() {
+    const body = document.body;
+    let sheet = document.getElementById('liuli-mini-palette');
+    if (!body.dataset.liuliMiniShell) {
+      sheet?.remove();
+      return;
+    }
+    const colors = ['--ll-brand', '--ll-on-glass', '--ll-popup-bg'].map(key => {
+      const value = body.style.getPropertyValue(key);
+      return /^#[0-9a-f]{6}$/i.test(value) ? key + ':' + value + ';' : '';
+    }).join('');
+    if (!sheet) {
+      sheet = document.createElement('style');
+      sheet.id = 'liuli-mini-palette';
+      document.head.appendChild(sheet);
+    }
+    sheet.textContent = '.mini-fishing-aux-overlay__panel{' + colors + '}';
+  }
   let paletteGeneration = 0;
   async function applyDynamicPalette() {
     if (window.__liuliPaletteApplied) return;
@@ -378,6 +408,7 @@
     }
     body.dataset.liuliSource = source;
     body.dataset.liuliColorSource = paletteSettings.colorSource;
+    if (body.dataset.liuliMiniShell) syncMiniPanelPalette();
     body.toggleAttribute('data-liuli-other-solid', vars['--ll-bubble-other'] != null);
     syncSelectionContrast();
     llApplyModeSettings();
@@ -734,6 +765,7 @@
     'window-name',
     'data-liuli-av',
     'data-liuli-mini-fishing',
+    'data-liuli-mini-shell',
     'data-liuli-input-layout',
     'data-liuli-tb',
     'data-liuli-wide',
@@ -979,6 +1011,7 @@
     hideImageNames: false,
     hideAllNames: false,
     scrollTime: false,
+    miniWindowWallpaper: false,
     hideEmptyLogo: true,
     chatStyle: 'tg',
     avatarPosition: 'bottom',
@@ -1005,6 +1038,7 @@
     cfg.chatStyle = ['tg', 'classic', 'tim'].includes(cfg.chatStyle) ? cfg.chatStyle : 'tg';
     cfg.avatarPosition = cfg.avatarPosition === 'top' ? 'top' : 'bottom';
     cfg.scrollTime = cfg.scrollTime === true;
+    cfg.miniWindowWallpaper = cfg.miniWindowWallpaper === true;
     cfg.hideAllNames = cfg.hideAllNames === true;
     cfg.timSenderPosition = cfg.timSenderPosition === 'inside' ? 'inside' : 'outside';
     cfg.selfTextAlign = cfg.selfTextAlign === 'left' ? 'left' : 'right';
@@ -1237,6 +1271,8 @@
       .some(key => previous[key] !== llModeCfg[key]);
     llSettingsApplied = true;
     window.__liuliSettingsCache = llModeCfg;
+    if (b.dataset.liuliMiniShell && previous.miniWindowWallpaper !== llModeCfg.miniWindowWallpaper)
+      renderWallpaper(llWpLast);
     for (const panelSettings of llPanelSettings) Object.assign(panelSettings, llModeCfg);
     b.style.setProperty('--ll-material-blur', 'blur(' + llModeCfg.blur + 'px) saturate(1.6)');
     b.style.setProperty('--ll-material-opacity', String(llModeCfg.opacity));
@@ -5079,11 +5115,38 @@
     }
     return rules.join('\n');
   }
+  let miniWallpaperSource = null;
+  function syncMiniWallpaper(state) {
+    const body = document.body;
+    const src = body.dataset.liuliMiniShell && llModeCfg.miniWindowWallpaper
+      ? state?.src : null;
+    if (!src && !miniWallpaperSource) return;
+    // Keep the large image out of the sheets QQ copies into floating panels.
+    // Only the shell's clipped background layer consumes these properties.
+    const style = document.documentElement.style;
+    if (!src) {
+      miniWallpaperSource = null;
+      delete body.dataset.liuliMiniWallpaper;
+      for (const prop of ['image', 'position', 'size']) style.removeProperty('--ll-mini-' + prop);
+      return;
+    }
+    if (src !== miniWallpaperSource) {
+      style.setProperty('--ll-mini-image', 'url(' + JSON.stringify(src) + ')');
+      miniWallpaperSource = src;
+    }
+    const shell = state.area && document.querySelector('.mini-fishing-shell');
+    const ratio = shell?.clientHeight ? shell.clientWidth / shell.clientHeight : window.innerWidth / window.innerHeight;
+    const g = bgGeometry(state.area, getImageRatio(src), ratio, state.fit || 'cover');
+    style.setProperty('--ll-mini-position', g.position);
+    style.setProperty('--ll-mini-size', g.size);
+    if (!body.dataset.liuliMiniWallpaper) body.dataset.liuliMiniWallpaper = '1';
+  }
   function renderWallpaper(state, reason) {
     llWpLast = state;
     // Route, storage and async callbacks can still arrive after pagehide.
     // Retain their latest state for pageshow without starting work or painting.
     if (wallpaperPageHidden) return;
+    syncMiniWallpaper(state);
     window.LiuliWallpaperTuning?.applyVisual(state);
     const el = ensureWallpaperStyle();
     if (window.LiuliVideoWallpaper) {
@@ -5092,8 +5155,7 @@
         toast('视频壁纸无法播放，暂时显示首帧：' + llErrText(error));
       });
     }
-    /* #49 / #52：通话、屏幕共享窗口是原生视频层，迷你窗是透明窗口，
-     * 铺壁纸会把原生画面盖住；CSS 侧还有 content:none 双保险。 */
+    /* #49 / #52：这些窗口始终不在 #app 铺底。迷你窗只在内部圆角区域显示壁纸。 */
     if (
       document.body.dataset.liuliAv === '1' || document.body.dataset.liuliSuspended === '1' ||
       isMiniFishingWindow()
@@ -5471,7 +5533,7 @@
     });
     publish();
   })();
-  function buildWallpaperControls(host) {
+  function buildWallpaperControls(host, settings) {
     const ui = window.LiuliWallpaperUI;
     let library, tuning;
     host.classList.add('liuli-wallpapers');
@@ -5695,6 +5757,13 @@
     row.append(previewActions, removeBtn);
     picture.appendChild(previewHost);
     block.appendChild(note);
+    const mini = llBuildSwitchRow(block, '迷你窗跟随聊天壁纸', settings.miniWindowWallpaper, on => {
+      settings.miniWindowWallpaper = on;
+      applySettings(settings, true);
+    }, 'miniWindowWallpaper');
+    const miniHint = document.createElement('small');
+    miniHint.textContent = '视频显示首帧。背景全透明时，向右拖动迷你窗的「背景透明度」滑条。';
+    mini.querySelector('span').appendChild(miniHint);
     let selectMode = false;
     let expanded = false;
     let editingSource = null;
@@ -7134,7 +7203,7 @@
     host.appendChild(sub);
     llBuildTabs(host, {
       look: page => buildLookControls(page, settings),
-      wallpaper: buildWallpaperControls,
+      wallpaper: page => buildWallpaperControls(page, settings),
       color: page => buildColorControls(page, settings),
       layout: page => {
         // 布局页由 layout-custom.js 构建；会话列表这一组属于主题自己的设置，
@@ -7353,9 +7422,12 @@
    * 为什么抽出来：布局页新增的「会话列表」开关必须和文字页的 Markdown 渲染
    * 完全同款——同一组类名（.liuli-wp-fit + .liuli-mode-row + .liuli-seg）、
    * 同样的 开启 / 关闭 顺序、同样的 is-active 高亮，以后改一处两边都变。 */
-  function llBuildSwitchRow(host, label, value, onChange) {
+  function llBuildSwitchRow(host, label, value, onChange, settingKey) {
     const row = document.createElement('div');
     row.className = 'liuli-wp-fit liuli-mode-row';
+    if (settingKey) row.dataset.liuliSetting = settingKey;
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', label);
     const text = document.createElement('span');
     text.textContent = label;
     const seg = document.createElement('div');
@@ -7371,7 +7443,7 @@
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'liuli-seg__item';
-      b.dataset.settingValue = p[0];
+      b.dataset.settingValue = settingKey ? String(p[0] === '1') : p[0];
       b.textContent = p[1];
       b.addEventListener('click', function () {
         refresh(p[0]);
@@ -7596,11 +7668,7 @@
       applySettings(settings, true);
     }
     function settingSwitch(label, key, value, onChange) {
-      const row = llBuildSwitchRow(host, label, value, onChange || (on => persist(key, on)));
-      row.dataset.liuliSetting = key;
-      [...row.querySelectorAll('button')].forEach((button, i) => {
-        button.dataset.settingValue = String(i === 0);
-      });
+      llBuildSwitchRow(host, label, value, onChange || (on => persist(key, on)), key);
     }
     settingSwitch('置顶会话单独成组', 'pinGroup', settings.pinGroup !== false, function (on) {
       if (!on) settings.pinCollapsed = false;

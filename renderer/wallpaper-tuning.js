@@ -55,6 +55,7 @@
       document.head.appendChild(sheet);
     }
     const css = 'body[data-liuli-scope]:not([data-liuli-video-wallpaper],[data-liuli-av],[data-liuli-suspended],[data-liuli-mini-fishing]) #app::before,' +
+      'body[data-liuli-mini-wallpaper] .mini-fishing-shell::before,' +
       'body[data-liuli-scope="main"] #liuli-video-wallpaper,' +
       '.liuli-wall-current .liuli-wp-stage2 > .liuli-wp-effect{filter:' + filters.join(' ') + ' !important}';
     if (sheet.textContent !== css) sheet.textContent = css;
@@ -156,9 +157,10 @@
       preview = null;
       return null;
     }
+    const unavailable = () => box.closest('[hidden],dialog:not([open])') ||
+      box.closest('.q-scroll-view')?.style.display === 'none' || parent.classList.contains('is-editing');
     const visibility = new MutationObserver(() => {
-      if (box.open && (box.closest('[hidden],dialog:not([open])') ||
-          box.closest('.q-scroll-view')?.style.display === 'none' || parent.classList.contains('is-editing'))) {
+      if (box.open && unavailable()) {
         box.open = false;
         refresh();
       }
@@ -198,6 +200,8 @@
     });
     box.addEventListener('toggle', () => {
       visibility.disconnect();
+      // The tab can already be hidden when the deferred toggle event arrives.
+      if (box.open && unavailable()) box.open = false;
       if (box.open) {
         for (const el of [parent, box.closest('.liuli-tabpage'), box.closest('.q-scroll-view'), box.closest('dialog')])
           if (el) visibility.observe(el, { attributes: true, attributeFilter: ['hidden', 'open', 'class', 'style'] });

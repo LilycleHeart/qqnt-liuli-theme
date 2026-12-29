@@ -83,6 +83,21 @@ test('自定义seed只接受六位十六进制，旧配置默认继续壁纸取�
   assert.equal(invalid.customColor, '#1d9bf0');
 });
 
+test('迷你窗壁纸默认关闭，只接受布尔值，跨窗同步不触发消息重排或重复写入', () => {
+  const h = harness({ chatStyle: 'tim', hideImageNames: true });
+  for (const bad of [undefined, null, 1, 'true', {}, false])
+    assert.equal(h.api.normalize({ miniWindowWallpaper: bad }).miniWindowWallpaper, false);
+  h.api.apply({ ...h.api.current(), miniWindowWallpaper: true }, true);
+  const value = JSON.parse(h.writes.at(-1).value);
+  assert.equal(value.miniWindowWallpaper, true);
+  assert.equal(value.hideImageNames, true);
+  assert.equal(h.panel.miniWindowWallpaper, true);
+  h.listeners.get('storage')({ key: 'liuli-dsh-settings', newValue: JSON.stringify({ ...value, miniWindowWallpaper: false }) });
+  assert.equal(h.panel.miniWindowWallpaper, false);
+  assert.equal(h.writes.length, 1);
+  assert.deepEqual(h.reflows, []);
+});
+
 test('TIM sender placement normalizes, broadcasts and reflows independently of avatar placement', () => {
   const h = harness({ chatStyle: 'tim' });
   assert.equal(h.api.normalize({ timSenderPosition: 'unknown' }).timSenderPosition, 'outside');
