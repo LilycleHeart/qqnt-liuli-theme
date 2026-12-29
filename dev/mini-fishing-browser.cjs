@@ -12,15 +12,18 @@ const mini = `<!doctype html><meta charset="utf-8"><style>
   .mini-fishing-shell{height:100%;overflow:hidden;background:white;border:1px solid transparent}
   .mini-fishing-inner{height:100%;display:flex;flex-direction:column}
   .mini-fishing-shell__titlebar{height:32px;flex:none;opacity:var(--mini-fishing-content-opacity,1)}
-  .mini-fishing-window-controls{height:100%;-webkit-app-region:drag}
+  .mini-fishing-window-controls{height:100%;display:flex;justify-content:space-between;-webkit-app-region:drag}
+  .mini-fishing-window-controls__group{height:100%;display:flex;align-items:center;-webkit-app-region:no-drag}
+  .mini-fishing-window-controls__button{width:32px;height:24px;background:transparent;padding:0;border:none}
   .mini-fishing-shell__body{flex:1;min-height:0;overflow:hidden}
   .mini-fishing-empty{height:100%;padding:8px}
   .mini-fishing-empty__drop-zone{height:100%;display:flex;flex-direction:column;overflow:hidden;border:1px dashed gray}
   .mini-fishing-empty__content{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;
     overflow:hidden;padding:64px 36px 0;opacity:var(--mini-fishing-content-opacity,1)}
-  .mini-fishing-empty__icon{flex:none;background:repeating-linear-gradient(90deg,black 0 4px,white 4px 8px)}
+  .mini-fishing-empty__icon{flex:none;display:grid;place-items:center}
+  .mini-fishing-empty__icon::after{content:"";width:65%;height:50%;background:repeating-linear-gradient(90deg,black 0 4px,white 4px 8px)}
   .mini-fishing-empty__title{flex:none;font:20px/28px sans-serif;margin-top:16px;text-align:center;white-space:nowrap}
-  .mini-fishing-empty__divider{flex:none;margin-top:16px;line-height:22px}
+  .mini-fishing-empty__divider{display:flex;justify-content:center;flex:none;margin-top:16px;line-height:22px}
   .mini-fishing-empty__entries{display:grid;place-content:start center;grid-template-columns:repeat(3,72px);
     width:100%;gap:8px;overflow-y:auto;margin-top:16px;padding-bottom:16px;min-height:0;flex:1}
   .mini-fishing-content-entry-card{width:72px;height:72px;border-radius:8px;padding:0;border:none}
@@ -37,7 +40,10 @@ const mini = `<!doctype html><meta charset="utf-8"><style>
 </style>
 <body q-platform="win32" q-theme="dark" window-name="MiniFishingWindow" class="q-theme-tokens-dark">
 <div id="app"><div class="mini-fishing-page"><div class="mini-fishing-content"><div class="mini-fishing-shell">
-<div class="mini-fishing-inner"><div class="mini-fishing-shell__titlebar"><div class="mini-fishing-window-controls"></div></div>
+<div class="mini-fishing-inner"><div class="mini-fishing-shell__titlebar"><div class="mini-fishing-window-controls">
+${[2,5].map(count => '<div class="mini-fishing-window-controls__group">' +
+  '<button class="mini-fishing-window-controls__button"></button>'.repeat(count) + '</div>').join('')}
+</div></div>
 <div class="mini-fishing-shell__body">
 <div class="mini-fishing-empty"><div class="mini-fishing-empty__drop-zone"><div class="mini-fishing-empty__content">
 <i class="mini-fishing-empty__icon" style="width:100px;height:100px"></i>
@@ -84,13 +90,24 @@ async function paint(page) {
     ctx.drawImage(image, 0, 0);
     const pixel = (x,y) => [...ctx.getImageData(x,y,1,1).data];
     // Sample a stripe pattern both under the glass and in an exposed margin.
-    const range = (x,y) => {
-      const row = Array.from({length:48},(_,i) => pixel(x+i,y)[0]);
+    const range = (x,y,length = 48) => {
+      const row = Array.from({length},(_,i) => pixel(x+i,y)[0]);
       return Math.max(...row)-Math.min(...row);
     };
+    const [left,right] = [...document.querySelectorAll('.mini-fishing-window-controls__group')].map(n => n.getBoundingClientRect());
+    const title = document.querySelector('.mini-fishing-empty__title')?.getBoundingClientRect();
+    const badge = document.querySelector('.mini-fishing-empty__icon')?.getBoundingClientRect();
+    const buttons = [...document.querySelectorAll('.mini-fishing-content-entry-card')].map(n => n.getBoundingClientRect());
     return { corner: pixel(16,16)[3], outside: pixel(3,80)[3], center: pixel(175,240),
-      card: pixel(76,160), wall: range(60,85), glass: range(60,160), icon: range(151,160),
-      title: range(60,30), editor: range(60,423) };
+      wall: range(60,85), editor: range(60,423),
+      left: range(left.x+10,32,40), right: range(right.x+16,32),
+      dragGap: range(left.right+5,32,Math.floor(right.left-left.right-10)),
+      card: title && pixel(title.x+32,title.y+5),
+      glass: title && range(title.x+26,title.y+5), icon: badge && range(badge.x+16,badge.y+30,40),
+      iconGlass: badge && range(badge.x+19,badge.y+11,32),
+      iconGap: badge && range(badge.x+8,(badge.bottom+title.top)/2),
+      buttons: buttons.map(r => range(r.x+12,r.y+10,40)),
+      buttonGap: buttons.length && range(buttons[0].right+1,buttons[0].top+30,8) };
   }, png.toString('base64'));
 }
 
@@ -100,7 +117,7 @@ async function checkGlass(page, panel, empty) {
   const stripes = 'repeating-linear-gradient(90deg, black 0 4px, white 4px 8px)';
   await pattern(stripes);
   const chat = await paint(page);
-  assert(chat.wall > 200 && chat.editor < 12 && chat.title < 12, JSON.stringify(chat));
+  assert(chat.wall > 200 && chat.editor < 12 && chat.left < 12 && chat.right < 12 && chat.dragGap > 200, JSON.stringify(chat));
   const editor = page.locator('.mini-fishing-composer__editor');
   assert(await editor.evaluate(n => {
     const r = n.getBoundingClientRect();
@@ -121,15 +138,39 @@ async function checkGlass(page, panel, empty) {
     assert(await page.locator('.mini-fishing-empty__content').evaluate(n => {
       const rect = n.getBoundingClientRect(), outer = n.parentElement.getBoundingClientRect();
       return rect.left > outer.left && rect.right < outer.right && rect.top > outer.top && rect.bottom < outer.bottom &&
-        n.scrollWidth <= n.clientWidth && n.scrollHeight <= n.clientHeight;
-    }), 'glass card does not fit ' + width + ' x ' + height);
+        n.scrollWidth <= n.clientWidth && n.scrollHeight <= n.clientHeight && getComputedStyle(n).backdropFilter === 'none';
+    }), 'empty state does not fit ' + width + ' x ' + height);
+    assert(await page.locator('.mini-fishing-window-controls').evaluate(n => {
+      const [a,b] = [...n.children].map(g => g.getBoundingClientRect());
+      return b.left-a.right >= 24 && [...n.querySelectorAll('button')].every(x => {
+        const r = x.getBoundingClientRect();
+        return r.width >= 24 && r.height >= 24 && x.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      });
+    }), 'titlebar lost its drag gap or a button at ' + width);
   }
-  await page.setViewportSize({width:350,height:510});
-  const sample = await paint(page);
-  assert(sample.wall > 200 && sample.icon > 200 && sample.glass < 12 && sample.title < 12,JSON.stringify(sample));
+  // Inspect the first frame after resizing. The grid's computed background
+  // stays transparent even when a stale compositor tile joins all three buttons.
+  let sample;
+  for (let i = 0; i < 4; i++) {
+    await page.setViewportSize({width:280,height:320});
+    await page.setViewportSize({width:480,height:600});
+    await page.setViewportSize({width:350,height:510});
+    sample = await paint(page);
+    assert(sample.wall > 200 && sample.icon > 200 && sample.iconGap > 200 && sample.buttonGap > 200 &&
+      sample.glass < 12 && sample.iconGlass < 12 && sample.buttons.every(n=>n<12),JSON.stringify(sample));
+  }
+  const action = page.locator('.mini-fishing-content-entry-card').first();
+  const tint = () => action.evaluate(n => getComputedStyle(n).backgroundColor);
+  const normal = await tint();
+  await action.hover();
+  assert.equal(await tint(),normal,'hover must retain the readable glass fill');
+  await page.mouse.move(1,1);
+  await action.focus();
+  assert.equal(await tint(),normal,'focus must retain the readable glass fill');
   await shell.evaluate(n => n.style.setProperty('--mini-fishing-content-opacity', '0.97'));
   const translucent = await paint(page);
-  assert(translucent.glass < 24 && translucent.icon > 200, 'opacity must not isolate the blur from its backdrop');
+  assert(translucent.glass < 24 && translucent.icon > 200 && translucent.left < 24 && translucent.right < 24,
+    'opacity must not isolate the blur from its backdrop');
   await shell.evaluate(n => n.style.removeProperty('--mini-fishing-content-opacity'));
   const luminance = c => c.slice(0,3).reduce((total, byte, i) => {
     const v = byte / 255;
@@ -140,7 +181,7 @@ async function checkGlass(page, panel, empty) {
     await panel.evaluate(mode => localStorage.setItem('liuli-dsh-mode', mode),mode);
     await page.waitForFunction(mode => document.body.dataset.liuliDark === (mode === 'dark'?'1':'0'),mode);
     await pattern('linear-gradient(' + wall + ',' + wall + ')');
-    const fg = await page.locator('.mini-fishing-empty__divider-text').evaluate(n => getComputedStyle(n).color.match(/\d+/g).map(Number));
+    const fg = await page.locator('.mini-fishing-empty__title').evaluate(n => getComputedStyle(n).color.match(/\d+/g).map(Number));
     const a = luminance(fg), b = luminance((await paint(page)).card);
     const ratio = (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
     assert(ratio >= 4.5, mode + ' contrast ' + ratio);
@@ -155,8 +196,7 @@ async function checkGlass(page, panel, empty) {
     n.style.removeProperty('--mini-fishing-background-opacity');
   });
   await content.evaluate((n, html) => { n.innerHTML = html; }, composer);
-  console.log('Glass samples',JSON.stringify({wall:sample.wall,icon:sample.icon,glass:sample.glass,
-    title:sample.title,editor:chat.editor,contrast}));
+  console.log('Glass samples',JSON.stringify({...sample,editor:chat.editor,contrast}));
 }
 
 // As in QQ, a plain, unnamed auxiliary document gets copies of the parent's
@@ -340,7 +380,7 @@ async function main() {
     }
     await toggle(false);
     assert(!(await layer()).image && !(await layer()).saved);
-    assert.equal(await page.locator('.mini-fishing-empty__content').evaluate(n => getComputedStyle(n).backdropFilter),
+    assert.equal(await page.locator('.mini-fishing-empty__title').evaluate(n => getComputedStyle(n).backdropFilter),
       'none', 'turning off the wallpaper should restore the original empty state');
     assert.deepEqual(errors,[]);
     console.log('PASS mini cards, glass pixels, contrast, editor, popup palette, settings sync, alpha, crop, tuning, poster and route reuse');
