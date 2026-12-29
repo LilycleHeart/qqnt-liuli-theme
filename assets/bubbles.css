@@ -939,6 +939,18 @@
 
 } /* 非原版气泡外观 */
 
+/* 复古少女漫：原图把正文纸、上下横条和两侧插画分开放在透明画布上。
+ * 让原图的中央色块在底层接住透明缝。保留 QQ 的 ::before 原画和 ::after
+ * 动画，其他装扮仍能透出异形边缘。 */
+.msg-content-container.container--personalization
+  > .personalization-bubble[style*="bubble.ios.2010605.static.zip"] {
+  border-image-source: var(--static-bg);
+  border-image-slice: var(--borderImageSlice);
+  border-image-width: 2px 0;
+  border-image-repeat: stretch;
+  border-image-outset: 0;
+}
+
 /* 显式设置独立于气泡风格：原版仍可调字体、宽度和非文字消息昵称。 */
 /* 消息正文、昵称、头衔分别调节；昵称不参与气泡的横向固有宽度计算。 */
 body .message-container .msg-content-container .message-content,
@@ -1384,6 +1396,31 @@ body .chat-msg-area .message-content__wrapper > .forward-msg {
   box-sizing: border-box !important;
   min-width: 0 !important;
 }
+
+/* QQ 的九宫格在正文盒四边各伸出 6px。TG/TIM 压缩了行距，
+ * 让外伸部分也参与行高计算，避免连续消息互相盖住或压到上方昵称。
+ * 只依赖 QQ 的装扮标记，皮肤资源稍后挂载、切换帧时都不必重新测量。 */
+body:is([data-liuli-chat-style='tg'], [data-liuli-chat-style='tim']) .chat-msg-area
+  .message-content__wrapper > .msg-content-container.container--personalization:not(
+    .no-bubble, .ark-msg-content-container, [data-liuli-card], [data-liuli-non-bubble],
+    [data-liuli-image-only], [data-liuli-video-only], .mix-message__container--pic,
+    .mix-message__container--image, .mix-message__container--market-face,
+    .mix-message__container--lottie-face, .markdown-message__container--lottie-face,
+    .mix-message__container--struct-markdown, .markdown-message__container--struct-markdown
+  ) {
+  margin-block: 6px !important;
+  /* 主题统一使用 border-box，保留短消息的文字区和两侧角花。 */
+  min-width: min(48px, var(--ll-message-max-width, 48px)) !important;
+}
+/* 在正文内给角花留边，不改 QQ 的九宫格切片、外扩量和动画层。 */
+body:is([data-liuli-chat-style='tg'], [data-liuli-chat-style='tim']) .chat-msg-area
+  .message-content__wrapper > .msg-content-container.container--personalization:not([data-liuli-non-bubble])
+  > .message-content.mix-message__inner[data-liuli-has-text] {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 2px 5px;
+}
+
 body[data-liuli-scaled-bubbles] .message-container .msg-content-container:is(.container--self, .container--others):not(.container--personalization):not(.mix-message__container--pic):not(.mix-message__container--image):not(.mix-message__container--market-face):not(.mix-message__container--lottie-face):not(.markdown-message__container--lottie-face):not([data-liuli-image-only]):not([data-liuli-video-only]):not(.ark-msg-content-container):not([data-liuli-non-bubble]):not(#ll) {
   padding: calc(var(--ll-bubble-padding-y) * var(--ll-bubble-scale, 1)) calc(var(--ll-bubble-padding-x) * var(--ll-bubble-scale, 1)) !important;
 }

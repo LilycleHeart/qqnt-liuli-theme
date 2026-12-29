@@ -92,7 +92,8 @@ const runtime = `(() => {
     const rect = node => node?.getBoundingClientRect().toJSON();
     const box = getComputedStyle(bubble), person = name && getComputedStyle(name), frame = media && getComputedStyle(media);
     const slices = skin && getComputedStyle(skin, '::before');
-    return { bubble: rect(bubble), content: rect(content), media: rect(media), overflow: frame?.overflow, radius: frame?.borderRadius,
+    return { bubble: rect(bubble), wrapper: rect(bubble.parentElement), content: rect(content), media: rect(media),
+      margins: [box.marginTop, box.marginBottom], overflow: frame?.overflow, radius: frame?.borderRadius,
       padding: box.padding, shadow: box.boxShadow, background: box.backgroundColor, skinDisplay: skin && getComputedStyle(skin).display,
       skin: rect(skin), skinSource: slices?.borderImageSource, corner: parseFloat(slices?.borderImageWidth),
       textColor: text && getComputedStyle(text).color, lines, skinName: name?.hasAttribute('data-liuli-skin-name'),
@@ -105,6 +106,129 @@ const runtime = `(() => {
   };
 })();`;
 const close = (left, right, label) => assert(Math.abs(left - right) < .2, `${label}: ${left} vs ${right}`);
+// QQ draws the frame six pixels outside the bubble. Checking the padding of
+// one bubble alone misses collisions between the two independent image layers
+// of adjacent messages, particularly when TIM combines their avatar tracks.
+async function checkDecoratedRows(page) {
+  const ids = ['frame-first','frame-short','frame-long'];
+  const skinOptions = { skin:true, group:'framed' };
+  const example = row(ids[0],text('测试文字'),{...skinOptions,sender:name('标签')}) +
+    row(ids[1],text('？'),skinOptions) + row(ids[2],text('多行示例'.repeat(9)),skinOptions);
+  await page.locator('.ml-list').evaluate((list,html) => list.insertAdjacentHTML('beforeend',html),example);
+  for (const mode of ['tim','tg','classic']) {
+    for (const scale of [80,100,140]) {
+      const [first,short,long] = await page.evaluate(({ids,mode,scale}) => {
+        document.body.toggleAttribute('data-liuli-scaled-bubbles',scale !== 100);
+        document.body.style.setProperty('--ll-bubble-scale',String(scale/100));
+        document.body.toggleAttribute('data-liuli-limit-bubbles',true);
+        document.querySelector('.chat-msg-area').style.setProperty('--ll-message-max-width','156px');
+        window.relayout(mode);
+        return ids.map(window.measure);
+      }, {ids,mode,scale});
+      const label = mode + '/' + scale;
+      assert(long.lines.length > 1 && long.bubble.width <= 156.1,label + ' long text escaped its width limit');
+      if (mode === 'classic') {
+        assert.deepEqual(short.margins,['0px','0px'],label + ' native spacing changed');
+        continue;
+      }
+      assert(first.skin.top >= first.name.bottom,label + ' frame overlaps sender');
+      assert(short.skin.top >= first.skin.bottom + 1 && long.skin.top >= short.skin.bottom + 1,label + ' frames overlap');
+      assert(short.bubble.width >= 48,label + ' single glyph crushed the corners');
+      for (const sample of [first,short,long]) {
+        assert(sample.skin.top >= sample.wrapper.top - .1 && sample.skin.bottom <= sample.wrapper.bottom + .1,
+          label + ' frame not reserved by the flex row');
+        assert(sample.lines.every(line => line.left - sample.skin.left >= 20 && sample.skin.right - line.right >= 20),
+          label + ' text touches the artwork');
+      }
+    }
+  }
+  const changed = await page.evaluate(() => {
+    window.relayout('tim');
+    const el = document.querySelector('#frame-short .personalization-bubble');
+    el.style.setProperty('--borderImageSlice','40 42 71 85 fill');
+    el.style.setProperty('--borderImageWidth','13.6px 14.3px 24.1px 28.9px');
+    const sample = () => {
+      const a=getComputedStyle(el,'::before'), b=getComputedStyle(el,'::after');
+      return [window.measure('frame-short').skin, a.borderImageSource, b.borderImageSource,
+        a.borderImageSlice, b.borderImageSlice, a.borderImageWidth, b.borderImageWidth, getComputedStyle(el).transform];
+    };
+    const frames=[sample()];
+    for (const color of ['red','blue']) {
+      el.style.setProperty('--border-image-source','linear-gradient('+color+',transparent)');
+      frames.push(sample());
+    }
+    return frames;
+  });
+  const initial = changed[0];
+  assert.equal(initial[7],'matrix(-1, 0, 0, 1, 0, 0)');
+  for (const frame of changed) {
+    assert.deepEqual(frame[0],initial[0], 'frame change moved the message');
+    assert.equal(frame[1],initial[1], 'animation replaced the static skin');
+    assert.equal(frame[3],frame[4]);
+    assert.equal(frame[5],frame[6]);
+  }
+  assert.equal(new Set(changed.map(x=>x[2])).size,3, 'animation layer was lost');
+}
+// A window under the text can be entirely opaque while the frame is broken
+// outside it. Use an artificial, disconnected skin and inspect the entire
+// interior, including the strips between the paper and the animated edges.
+async function checkComicFill(page, mode) {
+  const paper = '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="112">' +
+    '<rect x="41" y="36" width="48" height="42" fill="#dbcaae"/></svg>';
+  const frame = 'data:image/svg+xml,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="112">' +
+    '<path fill="#056aab" d="M0 4h128v26H0zM0 98h128v10H0z"/></svg>');
+  const target = 'https://liuli.test/bubble.ios.2010605.static.zip/test.png';
+  const control = target.replace('2010605.', '20106050.');
+  await page.route('https://liuli.test/**', route => route.fulfill({contentType:'image/svg+xml',body:paper}));
+  const html = row('comic-left',text('？'),{skin:true}) +
+    row('comic-right',text('两行<br>示例'),{skin:true,side:'self'}) +
+    row('transparent',text('对照'),{skin:true});
+  await page.locator('.ml-list').evaluate((list,html) => {
+    list.style.setProperty('background-color','#ff00ff','important');
+    list.innerHTML=html;
+  },html);
+  const boxes = await page.evaluate(async ({target,control,frame,mode})=>{
+    await Promise.all([target,control,frame].map(src=>{const img=new Image();img.src=src;return img.decode();}));
+    window.relayout(mode);
+    return [...document.querySelectorAll('.personalization-bubble')].map((n,i)=>{
+      n.style.setProperty('--static-bg','url("'+(i===2?control:target)+'")');
+      n.style.setProperty('--border-image-source','url("'+frame+'")');
+      n.style.setProperty('--borderImageSlice','40 42 71 85 fill');
+      n.style.setProperty('--borderImageWidth','13.6px 14.3px 24.1px 28.8px');
+      const a=getComputedStyle(n,'::before'),b=getComputedStyle(n,'::after'),s=getComputedStyle(n);
+      return {r:n.getBoundingClientRect().toJSON(),fill:s.borderImageSource===a.borderImageSource,
+        native:a.borderImageSource!=='none'&&b.borderImageSource!=='none'&&a.borderImageSource!==b.borderImageSource};
+    });
+  },{target,control,frame,mode});
+  assert(boxes.every(b=>b.native));
+  assert.deepEqual(boxes.map(b=>b.fill),[true,true,false]);
+  const png=await page.screenshot({scale:'css'});
+  const holes=await page.evaluate(async ({data,boxes})=>{
+    const img=new Image();img.src='data:image/png;base64,'+data;await img.decode();
+    const canvas=document.createElement('canvas');canvas.width=img.width;canvas.height=img.height;
+    const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);
+    const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+    return boxes.map(({r})=>{
+      let gaps=0;
+      for(let y=Math.ceil(r.top+4);y<Math.floor(r.bottom-3);y++){
+        for(let x=Math.ceil(r.left+1);x<Math.floor(r.right-1);x++){
+          const k=(y*canvas.width+x)*4;
+          if(pixels[k]>240&&pixels[k+1]<15&&pixels[k+2]>240)gaps++;
+        }
+      }
+      return gaps;
+    });
+  },{data:png.toString('base64'),boxes});
+  assert.deepEqual(holes.slice(0,2),[0,0],mode + ': wallpaper leaked through the frame');
+  assert(holes[2]>100,'unrelated skins must keep their transparent regions');
+  const reset=await page.locator('#comic-left .personalization-bubble').evaluate((n,src)=>{
+    n.style.setProperty('--static-bg','url("'+src+'")');
+    return getComputedStyle(n).borderImageSource;
+  },control);
+  assert.equal(reset,'none','recycling a comic bubble retained its backing');
+  await page.unroute('https://liuli.test/**');
+}
 async function exercise(browser, avatarPosition) {
   const page = await browser.newPage({ viewport: { width: 760, height: 1000 } });
   try {
@@ -122,6 +246,7 @@ async function exercise(browser, avatarPosition) {
       for (const id of ['skin-photo', 'skin-sticker', 'skin-lottie', 'fallback-sticker', 'fallback-lottie']) {
         const sample = values[id];
         assert.equal(sample.padding, '0px', `${mode}/${id} padding`);
+        assert.deepEqual(sample.margins,['0px','0px'], `${mode}/${id} empty decoration gap`);
         close(sample.media.left, values.video.media.left, `${mode}/${id} left edge`);
         close(sample.media.left, values.mixed.bubble.left, `${mode}/${id} bubble grid`);
         if (sample.skinDisplay !== null) assert.equal(sample.skinDisplay, 'none', `${mode}/${id} empty skin`);
@@ -228,9 +353,12 @@ async function exercise(browser, avatarPosition) {
     assert.deepEqual(recycled.results.map(sample => [sample.sameNode, sample.names, sample.outside, sample.named, sample.nextIsWrapper, sample.skinName]),
       [[true, 1, true, false, true, true], [true, 1, false, true, false, false], [true, 1, true, false, true, true]]);
     for (const sample of recycled.results) assert.equal(sample.padding, sample.beforePadding, 'Late skin paint shifted its text');
+    assert.deepEqual(recycled.results.map(s=>s.margins),[['6px','6px'],['0px','0px'],['0px','0px']]);
     assert.deepEqual(recycled.empty, [0, false]);
+    await checkDecoratedRows(page);
+    for (const mode of ['tim','tg','classic']) await checkComicFill(page,mode);
     assert.deepEqual(errors, []);
-    console.log(`PASS avatar=${avatarPosition}: media edges and frame clipping in TG/TIM/Classic, personalization and recycled nicknames, TG short headers with both settings`);
+    console.log(`PASS avatar=${avatarPosition}: media edges, TG/TIM/Classic, animated frame spacing, comic interior pixels, recycled skins and nicknames`);
   } finally { await page.close(); }
 }
 (async () => {
