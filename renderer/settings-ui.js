@@ -68,9 +68,10 @@
       const focus=head?.matches('summary,button,input,select')?head:
         head?.querySelector('button:not([disabled]),input:not([type=hidden],[disabled]),select:not([disabled])');
       focus?.focus({preventScroll:true});
-      const rect=target.getBoundingClientRect();
-      if(rect.height>page.clientHeight*.6)target.scrollIntoView({block:'start',behavior:'instant'});
-      else target.scrollIntoView({block:'center',behavior:'instant'});
+      // Only the tab body should move. Scrolling QQ's outer view as well
+      // strands the tabs above a wheel boundary the user cannot cross.
+      const block=target.getBoundingClientRect().height>page.clientHeight*.6?'start':'center';
+      target.scrollIntoView({block,behavior:'instant',container:'nearest'});
       head?.classList.add('liuli-jump-focus');
       setTimeout(()=>head?.classList.remove('liuli-jump-focus'),1400);
     });
@@ -123,7 +124,7 @@
       if(!rows.length)return;
       selected=(index+rows.length)%rows.length;
       rows.forEach((b,i)=>b.classList.toggle('is-chosen',i===selected));
-      rows[selected].scrollIntoView({block:'nearest'});
+      rows[selected].scrollIntoView({block:'nearest',container:'nearest'});
     }
     function find() {
       const words=input.value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);

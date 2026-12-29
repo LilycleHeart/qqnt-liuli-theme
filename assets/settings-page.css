@@ -243,11 +243,11 @@
   word-break: break-word;
 }
 
-/* #63：琉璃页只滚当前页正文，标签栏留在独立区域。
- * QQ 自带的 q-scroll-view、外层 wrapper 和 setting-main 原本都能滚，
- * sticky 标签会随不同祖先漂移，正文还会从上方透出；限定这一页为单滚动区。 */
+/* #63：只滚当前页正文。hidden 仍允许聚焦和锚点跳转滚动外层，
+ * clip 才能让标签栏保持原位。离开琉璃时恢复 QQ 设置的原生滚动。 */
+.setting-layout:has(.liuli-settings-nav.nav-item-active) > .setting-main,
 .setting-main .q-scroll-view:has(> .liuli-embedded) {
-  overflow: hidden !important;
+  overflow: clip !important;
 }
 .setting-main .q-scroll-view > .liuli-embedded {
   display: flex;
@@ -257,7 +257,7 @@
   margin-top: 0 !important;
   margin-bottom: 0 !important;
   padding-bottom: 0 !important;
-  overflow: hidden;
+  overflow: clip;
 }
 .setting-main .liuli-embedded > .liuli-tabs,
 .setting-main .liuli-embedded > .liuli-panel__sub {
@@ -268,6 +268,8 @@
   top: auto;
 }
 .setting-main .liuli-embedded > .liuli-tabpage:not([hidden]) {
+  /* 排序列表的绝对定位读屏提示须留在正文内，不能撑高 QQ 外壳。 */
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;

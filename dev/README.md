@@ -18,6 +18,8 @@ node --test dev/color-source-and-message-options.test.cjs dev/qq-loaded-message-
 
 `node dev/history-window-browser.cjs` 检查独立聊天窗口换批期间的消息覆盖。夹具会分两步增大列表并更新 QQ 的边界，检查首尾命中、原生滚距、媒体增高、隐藏行、窗口复用和卸载清理。对应的实机用例为 `node dev/qq-extreme-scroll.cjs --detached --latest --visible`，运行前按[滚动测试规范](SCROLL-TESTING.md)确认已读群和最新消息。
 
+`node dev/settings-navigation-browser.cjs` 按 QQ 设置窗口的嵌套结构验证分组与搜索跳转。检查正文是否到达目标、外层滚动位置是否保持不变、滚轮能否返回顶部，以及切回 QQ 原生设置页后能否继续滚动。
+
 安装或提供可被 Node 解析的 `playwright`，并准备它的 Chromium，或传入已安装的 Chromium / Edge 可执行文件。`*-browser.cjs` 常用的位置参数如下，具体以脚本顶部为准：
 
 | 位置 | Node 中的位置 | 含义 |
