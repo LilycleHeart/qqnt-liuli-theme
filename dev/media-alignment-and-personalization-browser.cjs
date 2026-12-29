@@ -70,6 +70,8 @@ const markup = [
 const runtime = `(() => {
   const llModeCfg = { chatStyle: 'tg', timSenderPosition: 'inside', hideImageNames: false };
   ${compiler}
+  ${helper('installNativeBubbleDefaults')}
+  installNativeBubbleDefaults();
   ${['elementsWithin', 'isImageOnlyContent', 'isVideoOnlyContent', 'moveSenderIntoBubble', 'groupMessages'].map(helper).join('\n')}
   window.applyCss = () => { document.getElementById('theme').textContent = compileActiveThemeCss(${JSON.stringify(css)}); };
   window.relayout = (mode, position = 'inside', root = document) => {
@@ -96,7 +98,7 @@ const runtime = `(() => {
       margins: [box.marginTop, box.marginBottom], overflow: frame?.overflow, radius: frame?.borderRadius,
       padding: box.padding, shadow: box.boxShadow, background: box.backgroundColor, skinDisplay: skin && getComputedStyle(skin).display,
       skin: rect(skin), skinSource: slices?.borderImageSource, corner: parseFloat(slices?.borderImageWidth),
-      textColor: text && getComputedStyle(text).color, lines, skinName: name?.hasAttribute('data-liuli-skin-name'),
+      textColor: text && getComputedStyle(text).color, lines, nativeRow: !!bubble.closest('[data-liuli-native-bubble]'),
       isPicture: bubble.hasAttribute('data-liuli-image-only'), nonBubble: bubble.hasAttribute('data-liuli-non-bubble'),
       group: mc.dataset.liuliG, avatarGroup: mc.dataset.liuliAvatarG,
       named: bubble.hasAttribute('data-liuli-named'), outside: name?.parentElement === mc, gridArea: person?.gridArea, nameDisplay: person?.display,
@@ -106,47 +108,53 @@ const runtime = `(() => {
   };
 })();`;
 const close = (left, right, label) => assert(Math.abs(left - right) < .2, `${label}: ${left} vs ${right}`);
-// QQ draws the frame six pixels outside the bubble. Checking the padding of
-// one bubble alone misses collisions between the two independent image layers
-// of adjacent messages, particularly when TIM combines their avatar tracks.
+// Compare decorated rows against the same QQ DOM before applying the theme.
+// Layout and text must stay native even at extreme slider settings.
 async function checkDecoratedRows(page) {
-  const ids = ['frame-first','frame-short','frame-long'];
-  const skinOptions = { skin:true, group:'framed' };
-  const example = row(ids[0],text('测试文字'),{...skinOptions,sender:name('标签')}) +
-    row(ids[1],text('？'),skinOptions) + row(ids[2],text('多行示例'.repeat(9)),skinOptions);
-  await page.locator('.ml-list').evaluate((list,html) => list.insertAdjacentHTML('beforeend',html),example);
+  const rows = ['frame-first','frame-short','frame-long'];
+  const options = { skin:true, group:'framed' };
+  const html = row('adjacent-before',text('before'),{group:'framed'}) +
+    row(rows[0],text('测试文字'),{...options,sender:name('标签')}) +
+    row(rows[1],text('？'),options) + row(rows[2],text('多行示例'.repeat(9)),options) +
+    row('adjacent-after',text('after'),{group:'framed'});
+  await page.locator('.ml-list').evaluate((list,html) => {
+    document.getElementById('theme').textContent='';
+    list.innerHTML=html;
+  },html);
+  const measure = ids => ids.map(id => {
+    const m = window.measure(id), el = document.getElementById(id);
+    const style = query => getComputedStyle(el.querySelector(query));
+    const b = style('.msg-content-container'), t = style('.text-normal');
+    // QQ's grid column also fits the independently styled sender label.
+    // Compare the painted bubble itself, not that column's available width.
+    return [m.wrapper.height,m.bubble.width,m.bubble.height,m.skin.width,m.skin.height,
+      m.margins,m.padding,b.minWidth,b.maxWidth,b.boxSizing,b.borderRadius,t.fontFamily,t.fontSize,
+      t.fontWeight,t.lineHeight,t.letterSpacing,t.color,t.textAlign,m.lines.length,m.nameDisplay];
+  });
+  const original=await page.evaluate(measure,rows);
   for (const mode of ['tim','tg','classic']) {
     for (const scale of [80,100,140]) {
-      const [first,short,long] = await page.evaluate(({ids,mode,scale}) => {
+      const adjacent = await page.evaluate(({mode,scale}) => {
         document.body.toggleAttribute('data-liuli-scaled-bubbles',scale !== 100);
         document.body.style.setProperty('--ll-bubble-scale',String(scale/100));
+        document.body.style.setProperty('--ll-message-font-size','24px');
         document.body.toggleAttribute('data-liuli-limit-bubbles',true);
         document.querySelector('.chat-msg-area').style.setProperty('--ll-message-max-width','156px');
         window.relayout(mode);
-        return ids.map(window.measure);
-      }, {ids,mode,scale});
-      const label = mode + '/' + scale;
-      assert(long.lines.length > 1 && long.bubble.width <= 156.1,label + ' long text escaped its width limit');
-      if (mode === 'classic') {
-        assert.deepEqual(short.margins,['0px','0px'],label + ' native spacing changed');
-        continue;
-      }
-      assert(first.skin.top >= first.name.bottom,label + ' frame overlaps sender');
-      assert(short.skin.top >= first.skin.bottom + 1 && long.skin.top >= short.skin.bottom + 1,label + ' frames overlap');
-      assert(short.bubble.width >= 48,label + ' single glyph crushed the corners');
-      for (const sample of [first,short,long]) {
-        assert(sample.skin.top >= sample.wrapper.top - .1 && sample.skin.bottom <= sample.wrapper.bottom + .1,
-          label + ' frame not reserved by the flex row');
-        assert(sample.lines.every(line => line.left - sample.skin.left >= 20 && sample.skin.right - line.right >= 20),
-          label + ' text touches the artwork');
-      }
+        return ['adjacent-before','adjacent-after'].map(id => {
+          const m=window.measure(id);
+          return mode==='tim' ? m.avatarGroup : m.group;
+        });
+      }, {mode,scale});
+      assert.deepEqual(await page.evaluate(measure,rows),original,mode + '/' + scale + ' changed native layout');
+      if (mode !== 'classic') assert.deepEqual(adjacent,['single','single'],mode + ' joined across a native bubble');
     }
   }
   const changed = await page.evaluate(() => {
     window.relayout('tim');
     const el = document.querySelector('#frame-short .personalization-bubble');
     el.style.setProperty('--borderImageSlice','40 42 71 85 fill');
-    el.style.setProperty('--borderImageWidth','13.6px 14.3px 24.1px 28.9px');
+    el.style.setProperty('--borderImageWidth','13.6px 14.3px 24.1px 28.8px');
     const sample = () => {
       const a=getComputedStyle(el,'::before'), b=getComputedStyle(el,'::after');
       return [window.measure('frame-short').skin, a.borderImageSource, b.borderImageSource,
@@ -169,10 +177,8 @@ async function checkDecoratedRows(page) {
   }
   assert.equal(new Set(changed.map(x=>x[2])).size,3, 'animation layer was lost');
 }
-// A window under the text can be entirely opaque while the frame is broken
-// outside it. Use an artificial, disconnected skin and inspect the entire
-// interior, including the strips between the paper and the animated edges.
-async function checkComicFill(page, mode) {
+// A transparent gap in the source art must remain transparent on both sides.
+async function checkNativeTransparency(page, mode) {
   const paper = '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="112">' +
     '<rect x="41" y="36" width="48" height="42" fill="#dbcaae"/></svg>';
   const frame = 'data:image/svg+xml,' + encodeURIComponent(
@@ -202,7 +208,7 @@ async function checkComicFill(page, mode) {
     });
   },{target,control,frame,mode});
   assert(boxes.every(b=>b.native));
-  assert.deepEqual(boxes.map(b=>b.fill),[true,true,false]);
+  assert.deepEqual(boxes.map(b=>b.fill),[false,false,false]);
   const png=await page.screenshot({scale:'css'});
   const holes=await page.evaluate(async ({data,boxes})=>{
     const img=new Image();img.src='data:image/png;base64,'+data;await img.decode();
@@ -220,8 +226,7 @@ async function checkComicFill(page, mode) {
       return gaps;
     });
   },{data:png.toString('base64'),boxes});
-  assert.deepEqual(holes.slice(0,2),[0,0],mode + ': wallpaper leaked through the frame');
-  assert(holes[2]>100,'unrelated skins must keep their transparent regions');
+  assert(holes.every(n=>n>100),mode + ': native transparent regions were filled in');
   const reset=await page.locator('#comic-left .personalization-bubble').evaluate((n,src)=>{
     n.style.setProperty('--static-bg','url("'+src+'")');
     return getComputedStyle(n).borderImageSource;
@@ -239,19 +244,22 @@ async function exercise(browser, avatarPosition) {
     await page.addScriptTag({ content: runtime });
     const skinText = ['skin-text', 'skin-next', 'skin-two-lines', 'skin-self', 'skin-self-two-lines'];
     const skinned = ['mixed', 'mixed-sticker', ...skinText];
-    const nativeSkin = await page.evaluate(ids => Object.fromEntries(ids.map(id => [id, window.measure(id)])), skinned);
+    const media = ['skin-photo','skin-sticker','skin-lottie','fallback-sticker','portrait'];
+    const nativeSkin = await page.evaluate(ids => Object.fromEntries(ids.map(id => [id, window.measure(id)])), [...skinned,...media]);
     for (const [mode, position] of [['tg', 'inside'], ['tim', 'inside'], ['tim', 'outside'], ['classic', 'outside'], ['tg', 'inside']]) {
       await page.evaluate(([mode, position]) => window.relayout(mode, position), [mode, position]);
       const values = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.ml-item')].map(row => [row.id, window.measure(row.id)])));
-      for (const id of ['skin-photo', 'skin-sticker', 'skin-lottie', 'fallback-sticker', 'fallback-lottie']) {
-        const sample = values[id];
-        assert.equal(sample.padding, '0px', `${mode}/${id} padding`);
-        assert.deepEqual(sample.margins,['0px','0px'], `${mode}/${id} empty decoration gap`);
-        close(sample.media.left, values.video.media.left, `${mode}/${id} left edge`);
-        close(sample.media.left, values.mixed.bubble.left, `${mode}/${id} bubble grid`);
-        if (sample.skinDisplay !== null) assert.equal(sample.skinDisplay, 'none', `${mode}/${id} empty skin`);
+      for (const id of media) {
+        const sample = values[id], initial = nativeSkin[id];
+        for (const k of ['padding','margins','skinDisplay','radius','overflow']) {
+          assert.deepEqual(sample[k],initial[k],mode+'/'+id+' native '+k);
+        }
+        close(sample.media.left, initial.media.left, mode+'/'+id+' native media edge');
       }
       assert(values['fallback-sticker'].nonBubble && values['fallback-lottie'].nonBubble);
+      assert.equal(values['fallback-lottie'].padding,'0px');
+      assert.equal(values['fallback-lottie'].radius,'0px');
+      close(values['fallback-lottie'].media.left,values.video.media.left,mode+' normal attachment edge');
       for (const id of skinned) {
         const sample = values[id], reference = nativeSkin[id];
         assert.equal(sample.padding, reference.padding, `${mode}/${id} native skin padding`);
@@ -281,10 +289,8 @@ async function exercise(browser, avatarPosition) {
         if (mode !== 'classic') assert.equal(sample.textColor, tint, `${mode}/${id} skin foreground`);
       }
       assert.equal(values['self-text'].padding, mode === 'tg' ? '8px 13px' : '8px 10px');
-      assert.equal(values.mixed.radius, '0px', 'Mixed-message frame inherited the pure-photo clip');
-      for (const id of ['skin-sticker', 'skin-lottie', 'fallback-sticker', 'fallback-lottie'])
-        assert.equal(values[id].radius, '0px', `${mode}/${id} sticker received picture clipping`);
-      for (const id of ['portrait', 'wide', 'long', 'historical', 'loading']) {
+      assert.equal(values.mixed.radius, nativeSkin.mixed.radius);
+      for (const id of ['wide', 'long', 'historical', 'loading']) {
         const sample = values[id];
         close(sample.media.right, values['self-text'].bubble.right, `${mode}/${id} right edge`);
         close(sample.media.right, sample.bubble.right, `${mode}/${id} frame edge`);
@@ -298,12 +304,12 @@ async function exercise(browser, avatarPosition) {
       assert.equal(oldImage.radius, values.historical.radius);
       for (const id of ['skin-text', 'skin-next']) {
         const sample = values[id];
-        assert(sample.outside && !sample.named && sample.skinName && sample.names === 1);
+        assert(sample.outside && !sample.named && sample.nativeRow && sample.names === 1);
         assert.equal(sample.gridArea, 'nickname');
       }
       assert.notEqual(values['skin-text'].nameDisplay, 'none');
       const following = values['skin-next'];
-      assert.equal(following.nameDisplay === 'none', mode !== 'classic',
+      assert.equal(following.nameDisplay, nativeSkin['skin-next'].nameDisplay,
         `${mode}/${position} repeated sender (group=${following.group}, avatar group=${following.avatarGroup})`);
     }
     for (const full of [false, true]) for (const scrollTime of [false, true]) {
@@ -350,15 +356,15 @@ async function exercise(browser, avatarPosition) {
       const empty = window.measure(row.id);
       return { results, empty: [empty.names, empty.named] };
     }, skinLayer);
-    assert.deepEqual(recycled.results.map(sample => [sample.sameNode, sample.names, sample.outside, sample.named, sample.nextIsWrapper, sample.skinName]),
+    assert.deepEqual(recycled.results.map(sample => [sample.sameNode, sample.names, sample.outside, sample.named, sample.nextIsWrapper, sample.nativeRow]),
       [[true, 1, true, false, true, true], [true, 1, false, true, false, false], [true, 1, true, false, true, true]]);
     for (const sample of recycled.results) assert.equal(sample.padding, sample.beforePadding, 'Late skin paint shifted its text');
-    assert.deepEqual(recycled.results.map(s=>s.margins),[['6px','6px'],['0px','0px'],['0px','0px']]);
+    assert(recycled.results.every(s=>s.margins.every(x=>x==='0px')));
     assert.deepEqual(recycled.empty, [0, false]);
     await checkDecoratedRows(page);
-    for (const mode of ['tim','tg','classic']) await checkComicFill(page,mode);
+    for (const mode of ['tim','tg','classic']) await checkNativeTransparency(page,mode);
     assert.deepEqual(errors, []);
-    console.log(`PASS avatar=${avatarPosition}: media edges, TG/TIM/Classic, animated frame spacing, comic interior pixels, recycled skins and nicknames`);
+    console.log(`PASS avatar=${avatarPosition}: native geometry, typography, transparency, animation and recycled skins in TG/TIM/Classic`);
   } finally { await page.close(); }
 }
 (async () => {

@@ -9,6 +9,7 @@ body[data-liuli-avatar-position='bottom']:is([data-liuli-chat-style='tim'], [dat
   overflow: clip !important;
 }
 
+@scope (:root) to (.container--personalization, [data-liuli-native-bubble]) {
 /* Reserve space before group assignment, even if the avatar is hidden in this row. */
 body[data-liuli-avatar-position='bottom']:is([data-liuli-chat-style='tim'], [data-liuli-chat-style='tg']) .chat-msg-area #ml-root .ml-item .message-container {
   box-sizing: border-box;
@@ -63,3 +64,4 @@ body[data-liuli-avatar-position='bottom'][data-liuli-chat-style='tg'] .chat-msg-
     overflow: visible !important;
   }
 }
+} /* QQ 个性气泡使用原生样式 */

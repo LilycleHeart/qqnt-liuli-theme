@@ -1,3 +1,4 @@
+@scope (:root) to (.container--personalization, [data-liuli-native-bubble]) {
 /* Keep the native nodes readable for the capsule without reserving their space. */
 body[data-liuli-scroll-time] .chat-msg-area .message__timestamp,
 body[data-liuli-scroll-time] .chat-msg-area .message-container .only-time,
@@ -10,6 +11,7 @@ body[data-liuli-scroll-time] .chat-msg-area .ml-item > .message[data-liuli-ts-on
   margin-block: 0 !important;
   min-height: 0 !important;
 }
+} /* QQ 个性气泡使用原生样式 */
 .liuli-scroll-time {
   position: fixed;
   z-index: 90;

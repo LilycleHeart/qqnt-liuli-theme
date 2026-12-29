@@ -14,6 +14,7 @@
 
 /* Classic keeps QQ's shape/layout; the shared material and sizing rules follow
  * the TG/TIM layout scopes below. */
+@scope (:root) to (.container--personalization, [data-liuli-native-bubble]) {
 @scope (body:not([data-liuli-chat-style='classic'])) {
 /* ── 1. 气泡本体：尾巴在底部外侧 ── */
 /* 自己（靠右）→ 右上尖（尖角朝上） */
@@ -556,9 +557,8 @@
   color: var(--ll-bubble-self-fg, var(--ll-on-glass)) !important;
 }
 
-/* 自己的消息不显示自己的名字，包括留在原生昵称行的装扮气泡。 */
-.message-container .msg-content-container.container--self > .user-name,
-.message-container[data-liuli-side='self'] > .user-name[data-liuli-skin-name] {
+/* 普通气泡内不重复显示自己的名字。 */
+.message-container .msg-content-container.container--self > .user-name {
   display: none !important;
 }
 
@@ -804,107 +804,6 @@
 }
 
 /* ════════════════════════════════════════════════════════════
- * 气泡装扮（九宫格皮肤）与主题底板冲突
- * ------------------------------------------------------------
- * 现象：带「气泡装扮」的消息出现两层底并错位，文字压到九宫格角花上。
- * 实测 QQ 9.9.36.53644 / Windows 的运行时结构：
- *   .msg-content-container.container--personalization
- *     ├ .personalization-bubble   空层，九宫格皮肤画在这里
- *     │   --static-bg / --borderImageSlice / --borderImageWidth
- *     └ .message-content          正文
- *   容器上带 --on_bubble_host_text / --bubble_guest_text / --text_link
- * 主题底板画在容器上、皮肤画在子层，两层内边距不一致 → 双层错位。
- * 处理：有装扮时撤掉主题底板，文字色跟随皮肤自带的变量（缺失则继承）。
- * 普通气泡不受影响（只有装了装扮才有 container--personalization）。
- * ════════════════════════════════════════════════════════════ */
-.message-container .message-content__wrapper .msg-content-container.container--personalization {
-  background: transparent !important;
-  background-color: transparent !important;
-  background-image: none !important;
-  box-shadow: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  border: none !important;
-  border-radius: 0 !important;
-  --ll-on-glass: var(
-    --on_bubble_host_text,
-    var(--on_bubble_guest_text, var(--bubble_guest_text, inherit))
-  ) !important;
-  --ll-on-glass-2: var(
-    --on_bubble_host_text,
-    var(--on_bubble_guest_text, var(--bubble_guest_text, inherit))
-  ) !important;
-  --ll-on-glass-3: var(
-    --on_bubble_host_text,
-    var(--on_bubble_guest_text, var(--bubble_guest_text, inherit))
-  ) !important;
-  --ll-bubble-self-fg: var(
-    --on_bubble_host_text,
-    var(--on_bubble_guest_text, var(--bubble_guest_text, inherit))
-  ) !important;
-  --ll-bubble-self-link: var(--text_link, inherit) !important;
-}
-
-.message-container
-  .message-content__wrapper
-  .msg-content-container.container--personalization::before,
-.message-container
-  .message-content__wrapper
-  .msg-content-container.container--personalization::after {
-  content: none !important;
-  background: none !important;
-  border: none !important;
-}
-
-/* 皮肤层本身：别让主题的圆角/阴影盖上去 */
-.message-container
-  .message-content__wrapper
-  .msg-content-container.container--personalization
-  .personalization-bubble {
-  border-radius: 0 !important;
-  box-shadow: none !important;
-}
-
-/* ── 气泡装扮：按气泡方向取皮肤文字色（2026-11-02，补 #19）──
- * 琉璃在 :scope 上把 --on_bubble_host_text / --bubble_guest_text 都定义成了主题前景色（qq-tokens.css），
- * 子元素会继承下来，所以 var(--on_bubble_host_text, …) 永远命中第一项：
- * 对方的装扮气泡拿到的是主题色，不是皮肤色（深色皮肤 + 亮色主题会看不清）。
- *   自己的气泡：皮肤色在容器内联的 --on_bubble_host_text 上
- *   对方的气泡：先找 --on_bubble_guest_text，没有再用 --bubble_guest_text（内联有就是皮肤色，没有就是继承来的主题色）
- * 对方气泡也要写 --ll-bubble-other-fg / -link：「配色」里把对方气泡换成彩色时，:scope 上的这两个变量会盖过皮肤色。
- * 不用 inherit 作兜底：var() 的兜底里写 CSS 关键字不生效。 */
-.message-container
-  .message-content__wrapper
-  .msg-content-container.container--personalization.container--self:not(#ll) {
-  --ll-skin-fg: var(--on_bubble_host_text);
-  --ll-on-glass: var(--ll-skin-fg) !important;
-  --ll-on-glass-2: var(--ll-skin-fg) !important;
-  --ll-on-glass-3: var(--ll-skin-fg) !important;
-  --ll-bubble-self-fg: var(--ll-skin-fg) !important;
-  --ll-bubble-self-link: var(--text_link, var(--ll-link)) !important;
-}
-.message-container
-  .message-content__wrapper
-  .msg-content-container.container--personalization.container--others:not(#ll) {
-  --ll-skin-fg: var(--on_bubble_guest_text, var(--bubble_guest_text));
-  --ll-on-glass: var(--ll-skin-fg) !important;
-  --ll-on-glass-2: var(--ll-skin-fg) !important;
-  --ll-on-glass-3: var(--ll-skin-fg) !important;
-  --ll-bubble-other-fg: var(--ll-skin-fg) !important;
-  --ll-bubble-other-link: var(--text_link, var(--ll-link)) !important;
-}
-/* 尾巴：上面 #19 的 content:none 优先级 (0,4,0) 低于尾巴规则 (0,5,0)，尾巴其实还在（只是底色透明看不见）。
- * 加 :not(#ll) 压过去，真正去掉。 */
-.message-container
-  .message-content__wrapper
-  .msg-content-container.container--personalization:not(#ll)::before,
-.message-container
-  .message-content__wrapper
-  .msg-content-container.container--personalization:not(#ll)::after {
-  content: none !important;
-}
-
-/* ════════════════════════════════════════════════════════════
  * 21. 多选（#25，2026-11-10）
  * ------------------------------------------------------------
  * 多选时 QQ 在每行 grid 的第 1 列（checkbox 区）放 .msg-picker，
@@ -938,18 +837,6 @@
 }
 
 } /* 非原版气泡外观 */
-
-/* 复古少女漫：原图把正文纸、上下横条和两侧插画分开放在透明画布上。
- * 让原图的中央色块在底层接住透明缝。保留 QQ 的 ::before 原画和 ::after
- * 动画，其他装扮仍能透出异形边缘。 */
-.msg-content-container.container--personalization
-  > .personalization-bubble[style*="bubble.ios.2010605.static.zip"] {
-  border-image-source: var(--static-bg);
-  border-image-slice: var(--borderImageSlice);
-  border-image-width: 2px 0;
-  border-image-repeat: stretch;
-  border-image-outset: 0;
-}
 
 /* 显式设置独立于气泡风格：原版仍可调字体、宽度和非文字消息昵称。 */
 /* 消息正文、昵称、头衔分别调节；昵称不参与气泡的横向固有宽度计算。 */
@@ -1360,28 +1247,6 @@ body .chat-msg-area .message-container:is(.message-container--self, .message-con
   --ll-file-fg-2: var(--ll-file-fg);
 }
 
-/* 原版保留 QQ 昵称网格，独立字号/隐藏选项仍生效。 */
-body[data-liuli-chat-style='classic'] .message-container > .user-name {
-  min-width: 0;
-  max-width: 100%;
-  font-size: var(--ll-name-font-size, 12px) !important;
-}
-body[data-liuli-chat-style='classic'] .message-container > .user-name .q-tag {
-  font-size: var(--ll-title-font-size, 10px) !important;
-}
-/* #71 仅隐藏原生发送者行。保留节点供分组和复用，引用及卡片内的名称不受影响。 */
-body[data-liuli-hide-all-names] .chat-msg-area .message-container > .user-name,
-body[data-liuli-hide-all-names] .chat-msg-area .message-container > .message-content__wrapper > .user-name,
-body[data-liuli-hide-all-names] .chat-msg-area .message-container > .message-content__wrapper > .msg-content-container > .user-name,
-body[data-liuli-hide-all-names] .chat-msg-area .message-container > .msg-content-container > .user-name,
-/* #47：只隐藏本行的发送者，不匹配引用或卡片内部的名称。 */
-body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .user-name,
-body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .message-content__wrapper > .user-name,
-body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .message-content__wrapper > .msg-content-container > .user-name,
-body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .msg-content-container > .user-name {
-  display: none !important;
-}
-
 /* Size changes spacing and voice dimensions without zooming fonts or media. */
 body {
   --ll-bubble-padding-x: 13px;
@@ -1395,30 +1260,6 @@ body .chat-msg-area .message-content__wrapper > .msg-content-container,
 body .chat-msg-area .message-content__wrapper > .forward-msg {
   box-sizing: border-box !important;
   min-width: 0 !important;
-}
-
-/* QQ 的九宫格在正文盒四边各伸出 6px。TG/TIM 压缩了行距，
- * 让外伸部分也参与行高计算，避免连续消息互相盖住或压到上方昵称。
- * 只依赖 QQ 的装扮标记，皮肤资源稍后挂载、切换帧时都不必重新测量。 */
-body:is([data-liuli-chat-style='tg'], [data-liuli-chat-style='tim']) .chat-msg-area
-  .message-content__wrapper > .msg-content-container.container--personalization:not(
-    .no-bubble, .ark-msg-content-container, [data-liuli-card], [data-liuli-non-bubble],
-    [data-liuli-image-only], [data-liuli-video-only], .mix-message__container--pic,
-    .mix-message__container--image, .mix-message__container--market-face,
-    .mix-message__container--lottie-face, .markdown-message__container--lottie-face,
-    .mix-message__container--struct-markdown, .markdown-message__container--struct-markdown
-  ) {
-  margin-block: 6px !important;
-  /* 主题统一使用 border-box，保留短消息的文字区和两侧角花。 */
-  min-width: min(48px, var(--ll-message-max-width, 48px)) !important;
-}
-/* 在正文内给角花留边，不改 QQ 的九宫格切片、外扩量和动画层。 */
-body:is([data-liuli-chat-style='tg'], [data-liuli-chat-style='tim']) .chat-msg-area
-  .message-content__wrapper > .msg-content-container.container--personalization:not([data-liuli-non-bubble])
-  > .message-content.mix-message__inner[data-liuli-has-text] {
-  box-sizing: border-box;
-  min-width: 0;
-  padding: 2px 5px;
 }
 
 body[data-liuli-scaled-bubbles] .message-container .msg-content-container:is(.container--self, .container--others):not(.container--personalization):not(.mix-message__container--pic):not(.mix-message__container--image):not(.mix-message__container--market-face):not(.mix-message__container--lottie-face):not(.markdown-message__container--lottie-face):not([data-liuli-image-only]):not([data-liuli-video-only]):not(.ark-msg-content-container):not([data-liuli-non-bubble]):not(#ll) {
@@ -1646,6 +1487,48 @@ body:not([data-liuli-full-message-names], [data-liuli-scroll-time]) .message-con
   min-width: min(3em, 100%) !important;
 }
 
+} /* 气泡正文 */
+
+/* 外置昵称仍由琉璃控制，边界只排除装扮内的正文及引用。 */
+@scope (:root) to (.container--personalization) {
+body [data-liuli-native-bubble] .user-name {
+  font-family: var(--ll-font, var(--ll-ui-font)) !important;
+  font-size: var(--ll-name-font-size, 12px) !important;
+  line-height: 1.4 !important;
+  font-weight: 500 !important;
+  color: var(--ll-brand) !important;
+  text-shadow: var(--ll-chat-label-shadow) !important;
+}
+body [data-liuli-native-bubble] .user-name > .text-ellipsis {
+  color: inherit !important;
+}
+body [data-liuli-native-bubble] .message-container[data-liuli-side='self'] > .user-name,
+body .message-container[data-liuli-native-bubble][data-liuli-side='self'] > .user-name {
+  display: none !important;
+}
+
+/* 原版保留 QQ 昵称网格，独立字号/隐藏选项仍生效。 */
+body[data-liuli-chat-style='classic'] .message-container > .user-name {
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--ll-name-font-size, 12px) !important;
+}
+body[data-liuli-chat-style='classic'] .message-container > .user-name .q-tag {
+  font-size: var(--ll-title-font-size, 10px) !important;
+}
+/* #71 仅隐藏原生发送者行。保留节点供分组和复用，引用及卡片内的名称不受影响。 */
+body[data-liuli-hide-all-names] .chat-msg-area .message-container > .user-name,
+body[data-liuli-hide-all-names] .chat-msg-area .message-container > .message-content__wrapper > .user-name,
+body[data-liuli-hide-all-names] .chat-msg-area .message-container > .message-content__wrapper > .msg-content-container > .user-name,
+body[data-liuli-hide-all-names] .chat-msg-area .message-container > .msg-content-container > .user-name,
+/* #47：只隐藏本行的发送者，不匹配引用或卡片内部的名称。 */
+body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .user-name,
+body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .message-content__wrapper > .user-name,
+body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .message-content__wrapper > .msg-content-container > .user-name,
+body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .msg-content-container > .user-name {
+  display: none !important;
+}
+
 /* 完整名称可撑开短气泡，达到消息宽度上限后自然换行。 */
 body[data-liuli-full-message-names] .message-container .msg-content-container > .user-name,
 body[data-liuli-full-message-names] .message-container > .user-name {
@@ -1790,6 +1673,9 @@ body .chat-msg-area .message-container .user-name .group-member-label:not(#ll) >
   color: inherit !important;
 }
 
+} /* 外置昵称 */
+
+@scope (:root) to (.container--personalization, [data-liuli-native-bubble]) {
 /* 只对齐自己消息的正文和原生卡片中的文字，保留气泡与媒体的排版。 */
 body[data-liuli-self-text-align='left'] {
   --ll-self-text-align: left;
@@ -1826,3 +1712,4 @@ body[data-liuli-self-text-align] .message-container--align-right:not(.message-co
 body[data-liuli-self-text-align] .message-container--align-right:not(.message-container--others) > .file-message--content .normal-file .file-name {
   text-align: var(--ll-self-text-align, right) !important;
 }
+} /* QQ 个性气泡使用原生样式 */

@@ -179,6 +179,7 @@
   letter-spacing: 0.15px !important;
 }
 
+@scope (:root) to (.container--personalization, [data-liuli-native-bubble]) {
 @scope (body:not([data-liuli-chat-style='classic'])) {
 /* 消息正文：可读优先 */
 .message .text-element,
@@ -230,6 +231,9 @@
   font-variant-numeric: tabular-nums !important;
 }
 
+} /* QQ 个性气泡使用原生样式 */
+
+@scope (:root) to (.container--personalization) {
 /* 头衔开关隐藏整个普通等级或头衔标签，群主和管理员由身份开关控制。 */
 body[data-liuli-hide-message-titles] .message-container .user-name .user-label,
 body[data-liuli-hide-message-titles] .message-container .user-name .group-member-label:not(.q-tag--orange, .q-tag--blue) {
@@ -239,3 +243,4 @@ body[data-liuli-hide-message-identity] .message-container .user-name .group-memb
 body[data-liuli-hide-message-identity] .message-container .user-name .group-member-label.q-tag--blue {
   display: none !important;
 }
+} /* 外置昵称 */

@@ -70,7 +70,7 @@ body[data-liuli-dark='1'] {
  * ════════════════════════════════════════════════════════════ */
 
 body {
-  font-family:
+  --ll-ui-font:
     'MiSans',
     'Inter',
     'Space Grotesk',
@@ -81,6 +81,7 @@ body {
     'Hiragino Sans GB',
     'Microsoft YaHei',
     sans-serif;
+  font-family: var(--ll-ui-font);
   background-color: transparent !important;
 }
 
@@ -281,6 +282,7 @@ body[data-liuli-theme='dsh'] #app :is(.aio, .group-chat, .chat-header, .chat-msg
  * （暗色下 brand 是 M3 primary tone 80 = 亮蓝，天然可读）。
  * ════════════════════════════════════════════════════════════ */
 
+@scope (:root) to (.container--personalization, [data-liuli-native-bubble]) {
 .q-tag--blue,
 .q-tag--blue .title {
   color: var(--ll-brand) !important;
@@ -354,7 +356,8 @@ body[data-liuli-dark='0'] .q-tag--orange .title {
 
 /* 聊天区文字：直接压壁纸，需要描边保证可读 */
 .chat-msg-area {
-  text-shadow: 0 1px 2px rgba(var(--ll-shadow-rgb), 0.4);
+  --ll-chat-label-shadow: 0 1px 2px rgba(var(--ll-shadow-rgb), 0.4);
+  text-shadow: var(--ll-chat-label-shadow);
 }
 /* 亮色主题：直接压壁纸的字是深色，黑色投影只会让字糊进暗处。
  * 改成底色（--ll-halo-rgb，浅色）的光晕，把字周围提亮。
@@ -365,9 +368,10 @@ body[data-liuli-dark='0'] .message-container .msg-time,
 body[data-liuli-dark='0'] .message-container .only-time,
 body[data-liuli-dark='0'] .message-container .send-time,
 body[data-liuli-dark='0'] .message-container .message-time {
-  text-shadow:
+  --ll-chat-label-shadow:
     0 0 2px rgba(var(--ll-halo-rgb, 255, 255, 255), 0.9),
     0 0 6px rgba(var(--ll-halo-rgb, 255, 255, 255), 0.7);
+  text-shadow: var(--ll-chat-label-shadow);
 }
 /* 消息时间分隔条（QQ 原生 .babble 是写死的 rgba(0,0,0,0.3)：暗色下融进黑底，亮色下是一块脏灰）。
  * 按 M3 改成 surfaceContainerHigh 底 + onSurfaceVariant 字，两种模式都是同一套角色。 */
@@ -407,6 +411,7 @@ a,
 .link {
   color: var(--ll-brand) !important;
 }
+} /* QQ 个性气泡使用原生样式 */
 
 /* 未读角标：只改文字色，绝不改 background / border-radius / 尺寸 ——
  * QQ 的 .q-badge.q-badge__red 是 36×36 的普通 span，一旦上色+圆角

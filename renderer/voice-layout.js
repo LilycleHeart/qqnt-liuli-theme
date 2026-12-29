@@ -27,6 +27,10 @@
       const bars = voice.querySelectorAll('.ptt-element__progress-item').length;
       const bubble = voice.closest('.ptt-message__container');
       if (!bubble) continue;
+      if (bubble.closest('.container--personalization')) {
+        if (voices.delete(bubble)) bubble.style.removeProperty('--ll-voice-wave-width');
+        continue;
+      }
       // Keep the native bars dense. Extra space in a short voice goes before its duration.
       const width = Math.max(64, bars * 4 - 2) + 'px';
       if (bubble.style.getPropertyValue('--ll-voice-wave-width') !== width)

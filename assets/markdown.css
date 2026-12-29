@@ -1,3 +1,4 @@
+@scope (:root) to (.container--personalization, [data-liuli-native-bubble]) {
 /* ============================================================
  * 琉璃 · 消息 Markdown 与 MathML
  * 对应 renderer/index.js 里的 llMarkdownPass()
@@ -159,6 +160,7 @@ body[data-liuli-dark='0'] .ll-inline-md :is(.text-normal, .text-element, .fwd-co
 }
 
 }
+} /* QQ 个性气泡使用原生样式 */
 
 /* ============================================================
  * 消息入场：级联（renderer 的 llAnimateEnter 加 .ll-enter 和 --ll-enter-i）
@@ -188,6 +190,7 @@ body[data-liuli-dark='0'] .ll-inline-md :is(.text-normal, .text-element, .fwd-co
  * 没选字体时整段不生效，保持原来的 MiSans。
  * 代码块、图标字体不换：前者规则选择器更具体，后者 QQ 用的是 SVG。
  * ============================================================ */
+@scope (:root) to (.container--personalization, [data-liuli-native-bubble]) {
 body[data-ll-font],
 body[data-ll-font] input,
 body[data-ll-font] textarea,
@@ -203,3 +206,4 @@ body[data-ll-font] .driver-popover-description,
 body[data-ll-font] .driver-popover-footer {
   font-family: var(--ll-font) !important;
 }
+} /* QQ 个性气泡使用原生样式 */

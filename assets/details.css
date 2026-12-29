@@ -48,6 +48,7 @@
  * .forward-msg 实测 bg: rgba(0,0,0,0)、无边框、radius 8px，
  * 在壁纸上只有一条极淡的描边，完全看不出是卡片。
  * ════════════════════════════════════════════════════════════ */
+@scope (:root) to (.container--personalization, [data-liuli-native-bubble]) {
 @scope (body:not([data-liuli-chat-style='classic'])) {
 .forward-msg {
   background: rgba(var(--ll-acrylic), calc(var(--ll-material-opacity) + 0.14)) !important;
@@ -185,6 +186,7 @@ body .message-container .msg-content-container:is(.container--self, .container--
 }
 
 } /* 主题气泡配色 */
+} /* QQ 个性气泡使用原生样式 */
 
 /* ════════════════════════════════════════════════════════════
  * 4. 未读气泡

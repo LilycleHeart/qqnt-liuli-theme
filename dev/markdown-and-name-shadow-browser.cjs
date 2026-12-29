@@ -48,7 +48,7 @@ function row(id, name, personalization = false) {
 }
 
 const chat = `<div class="fixture-chat aio"><div class="group-chat"><main class="chat-msg-area">
-  <div class="chat-msg-area__vlist">` + row('physics', '琉璃同学') + row('skin', '星河同学', true) + `</div>
+  <div class="chat-msg-area__vlist">` + row('physics', '琉璃同学') + row('skin', '星河同学', true) + row('plain', '示例') + `</div>
 </main></div></div>`;
 
 const settings = `<div class="layout-container"><div class="setting-layout">
@@ -111,7 +111,7 @@ async function assertMarkdown(page) {
 }
 
 async function assertScrollingAndEscaping(page) {
-  const plain = page.locator('#skin .text-normal');
+  const plain = page.locator('#plain .text-normal');
   const source = '```js\n' + 'const value = "'.padEnd(350, 'x') + '";\n```\n\\[\n' +
     ' x +'.repeat(100) + '1\n\\]\n\\(\\href{javascript:alert(1)}{<img src=x onerror=alert(2)>}\\)';
   await plain.evaluate((el, text) => { el.textContent = text; }, source);
@@ -135,7 +135,7 @@ async function assertScrollingAndEscaping(page) {
   assert.equal(await plain.locator('img, a, script, [onerror], [href]').count(), 0);
   assert.match(await plain.locator('mtext').last().textContent(), /\\href\{javascript:alert\(1\)\}/);
   await plain.evaluate(el => { el.textContent = '#话题，$5 和 $10'; });
-  await page.waitForFunction(() => document.querySelector('#skin .text-normal').__llMdSeen === '#话题，$5 和 $10');
+  await page.waitForFunction(() => document.querySelector('#plain .text-normal').__llMdSeen === '#话题，$5 和 $10');
   assert.equal(await plain.locator('math, h1').count(), 0);
 }
 
@@ -166,7 +166,8 @@ async function runTheme(browser, boot, dark, output) {
     await page.goto(origin + route);
     await page.evaluate(({ text, title }) => {
       for (const element of document.querySelectorAll('.text-normal')) {
-        element.textContent = element.closest('#physics') ? text : '#话题，$5 和 $10';
+        element.textContent = element.closest('#physics') ? text :
+          element.closest('#skin') ? '**原样显示**' : '#话题，$5 和 $10';
       }
       document.title = title;
     }, { text: deepSeek, title });
@@ -184,7 +185,11 @@ async function runTheme(browser, boot, dark, output) {
     await panel.locator(locators.mode).waitFor();
     assert.equal(await panel.locator(locators.custom).isVisible(), false);
 
-    for (const page of [main, chatPage]) await assertMarkdown(page);
+    for (const page of [main, chatPage]) {
+      await assertMarkdown(page);
+      assert.equal(await page.locator('#skin .text-normal').textContent(), '**原样显示**');
+      assert.equal(await page.locator('#skin .ll-inline-md, #skin .ll-md-rendered').count(), 0);
+    }
     await assertScrollingAndEscaping(main);
     await panel.locator(locators.md).getByRole('button', { name: '关闭' }).click();
     for (const page of [main, chatPage]) {

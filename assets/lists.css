@@ -103,6 +103,7 @@ body .recent-contact-item[data-liuli-badge-grey]:not(.recent-contact-item--selec
 
 /* ── 4. 身份标签分色：群主 tertiary、管理员 secondary（都由壁纸派生） ──
  * 群成员栏和气泡里的名字标签用同一套。 */
+@scope (:root) to (.container--personalization, [data-liuli-native-bubble]) {
 body .group-user .q-tag.q-tag--orange:not(#ll),
 body:not([data-liuli-chat-style='classic']) .message-container .user-name .q-tag.q-tag--orange:not(#ll) {
   background: var(--ll-tertiary-container) !important;
@@ -126,6 +127,7 @@ body:not([data-liuli-chat-style='classic']) .message-container .user-name .q-tag
   background: transparent !important;
   color: inherit !important;
 }
+} /* QQ 个性气泡使用原生样式 */
 /* 成员侧栏标签字号：QQ 原本 10px / 常规粗细。消息气泡的标签字号与高度
  * 由 bubbles.css 和用户的头衔字号设置控制，不能在这里固定为 11px / 16px。
  * 实测本机缩放 100%（devicePixelRatio=1），

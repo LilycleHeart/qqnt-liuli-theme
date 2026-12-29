@@ -56,6 +56,7 @@
   }
 
   function prepareFrame(image) {
+    if (image.closest?.('.container--personalization')) return;
     if (frozen.has(image) || !image.isConnected || !image.complete || !image.naturalWidth || !isAnimatedImage(image)) return;
     const appearance = getComputedStyle(image);
     if (appearance.display === 'none' || appearance.visibility === 'hidden') return;
@@ -101,7 +102,7 @@
   }
 
   function pauseVideo(video) {
-    if (!video.isConnected || video.paused || !automaticVideo(video)) return;
+    if (!video.isConnected || video.paused || !automaticVideo(video) || video.closest?.('.container--personalization')) return;
     if (!pausedVideos.has(video)) pausedVideos.set(video, { source: video.currentSrc || video.src, stream: video.srcObject });
     video.pause();
   }
@@ -110,6 +111,7 @@
     // Finite entry/switch animations must finish even in a visible, unfocused
     // window. Only continuous decoration belongs to the idle suspension.
     for (const animation of animations) {
+      if (animation.effect?.target?.closest?.('.container--personalization, [data-liuli-native-bubble]')) continue;
       if (animation.playState === 'running' && animation.effect?.getTiming().iterations === Infinity) {
         animation.pause();
         pausedDecorations.add(animation);
@@ -159,18 +161,20 @@
     if (pending.size) schedule();
   }
 
-  function resume() {
+  function resume(row) {
     for (const animation of pausedDecorations) {
+      if (row && !row.contains(animation.effect?.target)) continue;
       if (animation.playState === 'paused' && animation.effect?.target?.isConnected) animation.play();
+      pausedDecorations.delete(animation);
     }
-    pausedDecorations.clear();
-    for (const image of [...frozen.keys()]) thawImage(image);
+    for (const image of frozen.keys()) if (!row || row.contains(image)) thawImage(image);
     for (const [video, state] of pausedVideos) {
+      if (row && !row.contains(video)) continue;
       if (video.isConnected && video.paused && automaticVideo(video) && video.srcObject === state.stream &&
         (video.currentSrc || video.src) === state.source)
         video.play().catch(() => {});
+      pausedVideos.delete(video);
     }
-    pausedVideos.clear();
   }
 
   function observeMutations() {
@@ -239,6 +243,7 @@
   document.addEventListener('animationstart', onAnimationStart, true);
   document.addEventListener('pointerdown', onPointer, true);
   window.__liuliBackgroundPerformance = {
+    releaseNative: resume,
     get suspended() { return suspended; },
     get frozenImages() { return frozen.size; },
     get pausedVideos() { return pausedVideos.size; },

@@ -562,6 +562,17 @@
         else element.setAttribute(name, value.before);
       }
     }
+    function nativeMessage(element) {
+      if (!element.closest?.('.container--personalization, [data-liuli-native-bubble]')) return false;
+      const state = owned.get(element);
+      if (state) {
+        restoreOwned(element, state);
+        owned.delete(element);
+      }
+      pending.delete(element);
+      cache.delete(element);
+      return true;
+    }
     function signature(element) {
       const nativeClass = (element.getAttribute('class') || '').split(/\s+/).filter(name => !/^(?:ll-|liuli-)/.test(name)).join(' ');
       return element.style.cssText + '\0' + nativeClass + '\0' + element.textContent + '\0' + (element.closest('.ml-item')?.id || '');
@@ -588,6 +599,7 @@
         if (!element.isConnected) { pending.delete(element); owned.delete(element); continue; }
         if (!force && later && element.closest(scope)) continue;
         pending.delete(element);
+        if (nativeMessage(element)) continue;
         const key = signature(element);
         if (cache.get(element) === key) continue;
         if (/var\(\s*--ll-/.test(element.style.getPropertyValue('color'))) { cache.set(element, key); continue; }
@@ -621,6 +633,7 @@
       }
       for (const root of defer) dirtyRoots.add(root);
       for (const element of candidates(immediate)) {
+        if (options.legacyGate && nativeMessage(element)) continue;
         pending.add(element);
         if (options.legacyGate) {
           if (!element.getAttribute('data-liuli-color')) mark(element, 'data-liuli-color', deferred);
@@ -677,6 +690,12 @@
     document.addEventListener('visibilitychange', visibility);
     const api = {
       repair(roots) { enqueue(roots, false); }, enqueue(roots) { enqueue(roots, true); }, invalidate, invalidateBatch, flush,
+      releaseNative(row) {
+        // Only revisit nodes this repair pass previously wrote in this row.
+        if (!owned.size) return;
+        for (const element of row.querySelectorAll('[data-liuli-color],[data-liuli-fg]'))
+          if (owned.has(element)) nativeMessage(element);
+      },
       batch(callback, force = false) { holding++; try { callback(); } finally { holding--; if (!holding) flush(force); } },
       get stats() { return { ...stats, pending: pending.size }; },
       get isScrolling() { return performance.now() < quietUntil; },
@@ -893,7 +912,16 @@
       return null;
     }
     const entries = [];
+    // Keep the native-message lower boundary while compiling the theme
+    // mode rules inside it. Unrelated sheets (wallpaper, panels, etc.) retain
+    // their original cascade order and do not pay for a message scope.
+    const rules = [];
     for (const rule of sheet.cssRules || []) {
+      if (rule.start === ':root' && rule.end?.includes('[data-liuli-native-bubble]')) {
+        rules.push({ cssText: '@scope (:root) to (' + rule.end + ') {' }, ...rule.cssRules, { cssText: '}' });
+      } else rules.push(rule);
+    }
+    for (const rule of rules) {
       const isScope = rule.constructor?.name === 'CSSScopeRule' ||
         (typeof rule.start === 'string' && rule.cssRules);
       if (isScope) {
@@ -994,6 +1022,40 @@
     const compiled = compileActiveThemeCss(rawThemeCss, body);
     const el = ensureStyle();
     if (el.textContent !== compiled) el.textContent = compiled;
+  }
+  // A scope boundary stops matching rules, but not inheritance from the
+  // surrounding themed chat. Recover QQ's font before installing our sheet
+  // and bind its original token definitions to the native message boundary.
+  // Do not set anything on the bubble itself: QQ supplies per-skin inline values.
+  function installNativeBubbleDefaults(tokenCss = '') {
+    // Mark pre-existing rows before the first styled frame so that QQ's
+    // native padding transitions never start from a themed value.
+    for (const bubble of document.querySelectorAll('.msg-content-container.container--personalization')) {
+      const row = bubble.closest('.message') || bubble.closest('.message-container');
+      row?.setAttribute('data-liuli-native-bubble', '');
+    }
+    const sheet = document.createElement('style');
+    sheet.id = 'liuli-native-bubble-defaults';
+    const defaults = document.createElement('span').style;
+    const native = getComputedStyle(document.body);
+    defaults.fontFamily = native.fontFamily;
+    defaults.textShadow = native.textShadow;
+    const tokens = new Set([...tokenCss.matchAll(/^\s*(--(?!ll-)[\w-]+)\s*:/gm)].map(m => m[1]));
+    for (const key of tokens) defaults.setProperty(key, native.getPropertyValue(key) || 'initial');
+    const marker = ':where([data-liuli-native-bubble])';
+    const rules = [marker + '{' + defaults.cssText + '}'];
+    for (const id of ['color-tokens', 'mix-tokens']) {
+      const source = document.getElementById(id);
+      if (source?.tagName !== 'STYLE') continue;
+      for (const rule of source.sheet?.cssRules || []) {
+        if (!/^\.q-theme-tokens-(?:dark|light)$/.test(rule.selectorText)) continue;
+        const values = [...rule.style].filter(key => tokens.has(key))
+          .map(key => key + ':' + rule.style.getPropertyValue(key) + ';');
+        rules.push(':where(body' + rule.selectorText + ') ' + marker + '{' + values.join('') + '}');
+      }
+    }
+    sheet.textContent = rules.join('\n');
+    document.head.appendChild(sheet);
   }
   const DEFAULT_SETTINGS = {
     blur: 18,
@@ -1251,6 +1313,10 @@
       if (root.matches?.('.pic-element, .market-face-element')) pictures.unshift(root);
     }
     for (const picture of pictures) {
+      if (picture.closest?.('.container--personalization')) {
+        picture.style.removeProperty('--ll-picture-ratio');
+        continue;
+      }
       const width = parseFloat(picture.style.width);
       const height = parseFloat(picture.style.height);
       if (width > 0 && height > 0) {
@@ -1847,6 +1913,16 @@
         var mc = containers[i];
         const byCls = typeof mc.getElementsByClassName === 'function';
         var bubble = byCls ? mc.getElementsByClassName('msg-content-container')[0] || null : mc.querySelector('.msg-content-container');
+        const personalization = !!bubble?.classList?.contains('container--personalization');
+        const msgRow = mc.closest?.('.message');
+        const boundary = msgRow || mc;
+        if (personalization !== boundary.hasAttribute?.('data-liuli-native-bubble')) {
+          togAttr(boundary, 'data-liuli-native-bubble', personalization);
+          if (personalization) {
+            observer?.releaseNative?.(boundary);
+            window.__liuliBackgroundPerformance?.releaseNative?.(boundary);
+          }
+        }
         // QQ also renders video files without a normal bubble/content pair.
         // Inspect the whole content wrapper so captions/replies stay mixed.
         var fileBubble = byCls ? mc.getElementsByClassName('file-message--content')[0] || null : mc.querySelector('.file-message--content');
@@ -1881,7 +1957,6 @@
         const isOthers = !isSelf && !!(bubble?.classList?.contains('container--others') || directWrapper);
         setAttr(mc, 'data-liuli-side', isSelf ? 'self' : isOthers ? 'others' : null);
         togAttr(mc, 'data-liuli-msg-row', !!directWrapper);
-        const msgRow = mc.closest?.('.message');
         if (msgRow) togAttr(msgRow, 'data-liuli-msg-row', !!directWrapper);
         togAttr(mc, 'data-liuli-has-avatar', hasAvatar);
         const picker = byCls ? mc.getElementsByClassName('msg-picker')[0] || null : mc.querySelector('.msg-picker');
@@ -1915,8 +1990,6 @@
           togAttr(bubble, 'data-liuli-name-only-content', false);
           continue;
         }
-        const personalization = bubble.classList.contains('container--personalization');
-        togAttr(name, 'data-liuli-skin-name', personalization);
         if (!inside || personalization) {
           // Return the same native node to its original grid position, including
           // its sibling order. A recycled row may no longer contain that home.
@@ -1954,6 +2027,7 @@
         for (let j = 0; j < msgs.length; j++) {
           const msg = msgs[j];
           const tsOnly = msg.children.length === 1 && msg.firstElementChild.classList.contains('message__timestamp');
+          if (tsOnly) togAttr(msg, 'data-liuli-native-bubble', false);
           togAttr(msg, 'data-liuli-ts-only', tsOnly);
         }
       }
@@ -1965,7 +2039,7 @@
       // TIM text-bubble classification. Declared inside the function so the
       // grouping tests can evaluate it in isolation; the selector strings are
       // built once per pass instead of once per row.
-      const TIM_NON_TEXT_BUBBLE = '.container--personalization, .ptt-message__container, .mix-message__container--pic, .mix-message__container--image, .mix-message__container--market-face, .mix-message__container--lottie-face, .markdown-message__container--lottie-face, .ark-msg-content-container, [data-liuli-image-only], [data-liuli-video-only]';
+      const TIM_NON_TEXT_BUBBLE = '.ptt-message__container, .mix-message__container--pic, .mix-message__container--image, .mix-message__container--market-face, .mix-message__container--lottie-face, .markdown-message__container--lottie-face, .ark-msg-content-container, [data-liuli-image-only], [data-liuli-video-only]';
       const TIM_INLINE_FACE = '.face-element img.face-element__icon, .face-element img[data-role="qqFace"]';
       const TIM_NON_TEXT_CONTENT = '.ark-view-message, .forward-msg, .file-element, .pic-element, .market-face-element, .video-element, [class*="lottie"]';
       const initialized = groupMessages.initialized ??= new WeakMap();
@@ -2011,12 +2085,15 @@
       function classifyRow(mc, area, wrapper) {
         let record = null;
         try { record = window.LiuliQQ?.messageRecord(mc) || null; } catch (e) {}
+        // A decorated message separates both text corners and avatar groups.
+        const layout = layouts?.get(mc);
+        const bubble = layout ? layout.bubble : mc.querySelector('.msg-content-container');
+        if (bubble?.classList?.contains('container--personalization'))
+          return { key: null, native: true, record, timText: false, area, wrapper, rowId: wrapper?.id, mode };
         // TIM connects text corners only. Native media/voice/card shapes stay
         // independent; avatar/sender groups are resolved separately below.
         var timText = false;
         if (mode === 'tim') {
-          const layout = layouts?.get(mc);
-          var bubble = layout ? layout.bubble : mc.querySelector('.msg-content-container');
           // The bubble's own class list decides the media/voice/card cases and
           // is far cheaper than walking the content subtree, so it is tested
           // first: those rows skip both descendant queries entirely.
@@ -2207,6 +2284,10 @@
       var states = [];
       for (const [mc, previous, next] of work) {
         const info = infoOf(mc), { key, timText } = info;
+        if (info.native) {
+          states.push({ row: mc, group: 'single', avatar: mode === 'tim' ? 'single' : null, timText: false });
+          continue;
+        }
         const prevInfo = previous && infoOf(previous), nextInfo = next && infoOf(next);
         const prevSameSender = key && prevInfo?.key === key && adjacent(prevInfo, info);
         const nextSameSender = key && nextInfo?.key === key && adjacent(info, nextInfo);
@@ -2693,7 +2774,7 @@
   }
   function prepareMessageLayout(roots, options) {
     const transcripts = options?.transcripts !== undefined ? options.transcripts : collectMessageTranscripts(roots, options);
-    const layouts = llModeCfg.chatStyle === 'tim' ? new WeakMap() : null;
+    const layouts = new WeakMap();
     for (const root of roots) {
       syncPictureRatios(root);
       moveSenderIntoBubble(root, transcripts, false, layouts);
@@ -3984,6 +4065,9 @@
         let contentChanged = true;
         if (record.type === 'attributes') {
           if (target === document.body) continue;
+          // QQ advances its own animation via custom properties. Frame
+          // changes do not require a text, color or layout pass.
+          if (attribute === 'style' && target.classList.contains('personalization-bubble')) continue;
           if (record.attributeName === 'hidden' && !checkTranscriptVisibility(target)) continue;
           if (record.attributeName === 'class') {
             if (contactPanes.has(target) && !target.classList.contains(contactPaneClass)) work.add('contactPanes');
@@ -4269,6 +4353,7 @@
     window.addEventListener('storage', onStorage);
     const api = {
       refresh: refreshPage,
+      releaseNative: colors.releaseNative,
       moveSender, isSenderMove,
       dispose() {
         if (disposed) return;
@@ -7266,6 +7351,7 @@
         syncRouteSheets().catch(error => console.warn('[theme] settings stylesheet:', error));
       });
       await syncRouteSheets();
+      installNativeBubbleDefaults(chunks[FILES.indexOf('qq-tokens.css')]);
       syncActiveThemeCss(true);
       document.body.dataset.liuliTheme = 'dsh';
       llApplyFont();
@@ -7412,7 +7498,10 @@
       } else {
         els = elementsWithin(root, '.ml-item .text-normal, .message-container .text-normal, .message-content .text-normal, .message-container .text-element, .forward-msg .fwd-content');
       }
-      for (const el of els) markdown.renderElement(el, on);
+      for (const el of els) {
+        // Passing false also restores the source if a skin arrived late.
+        markdown.renderElement(el, on && !el.closest?.('.container--personalization, [data-liuli-native-bubble]'));
+      }
       if (!on && root === document.body && root.getElementsByClassName) {
         for (const box of Array.from(root.getElementsByClassName('ll-inline-md'))) box.classList.remove('ll-inline-md');
       }
@@ -7927,6 +8016,11 @@
       }
       for (let i = 0; i < ats.length; i++) {
         const at = ats[i];
+        if (at.closest('.container--personalization, [data-liuli-native-bubble]')) {
+          delete at.dataset.llAt;
+          delete at.dataset.llAtId;
+          continue;
+        }
         const holder = at.closest('[data-element-id]');
         if (!holder) continue;
         const id = holder.getAttribute('data-element-id');
