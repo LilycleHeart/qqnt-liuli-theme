@@ -135,6 +135,33 @@ body:is([data-liuli-scope="main"], [data-hash^="#/chat"]) .chat-msg-area .chat-m
   overflow-anchor: none;
 }
 
+/* 独立窗口翻页时，合成线程可能先滚到未挂载的占位区。
+ * 保留 QQ 的内边距和列表高度，负外边距给 sticky 让出移动范围，
+ * 两个等高的伪元素补回滚距。反向 flex 中，::before 在消息下方，
+ * 与列表同用 order:1，避免移动 QQ 在它们之前的 .full-screen。 */
+@supports (bottom: calc(100% - attr(data-ll-hw-rows px))) {
+  body[data-liuli-scope="aux"][data-hash^="#/chat"] .chat-msg-area .chat-msg-area__vlist > #ml-root >
+    .virtual-scroll-area:is([data-ll-hw-head], [data-ll-hw-tail]) {
+    &::before, &::after {
+      content: "";
+      flex: none;
+      order: 1;
+      pointer-events: none;
+    }
+    &::before { height: attr(data-ll-hw-tail px, 0px); }
+    &::after { height: attr(data-ll-hw-head px, 0px); }
+    > .ml-list[data-ll-hw-rows] {
+      order: 1;
+      position: sticky !important;
+      margin-top: calc(0px - attr(data-ll-hw-head px, 0px)) !important;
+      margin-bottom: calc(0px - attr(data-ll-hw-tail px, 0px)) !important;
+      /* 将已挂载的首行限制在视口顶缘以内，末行限制在底缘以外。 */
+      bottom: calc(100% - attr(data-ll-hw-tail px, 0px) - attr(data-ll-hw-rows px)) !important;
+      top: calc(100% - attr(data-ll-hw-head px, 0px) - attr(data-ll-hw-rows px)) !important;
+    }
+  }
+}
+
 /* 输入卡本身就是框，里面不再套第二层框 */
 body:not([data-liuli-input-layout="native"])[data-liuli-scope="main"] .aio .chat-input-area > .msg-input {
   background: transparent !important;

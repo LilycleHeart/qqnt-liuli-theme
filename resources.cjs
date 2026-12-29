@@ -5,6 +5,7 @@ const SCRIPTS = [
   'renderer/host.js',
   'renderer/qq.js',
   'renderer/scroll-time.js',
+  'renderer/history-window.js',
   'renderer/avatar-compact.js',
   'renderer/voice-layout.js',
   'assets/mcu.js',
