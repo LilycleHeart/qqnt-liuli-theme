@@ -1724,10 +1724,12 @@
         (llModeCfg.chatStyle === 'tim' && llModeCfg.timSenderPosition === 'inside');
       const hideMediaNames = llModeCfg.hideImageNames === true;
       // This whitelist controls sender visibility only, not media shape or grouping.
-      const media = '.pic-element, .video-element, .file-element, .normal-file, .ptt-element, .market-face-element, .lottie-face-element';
+      const media = '.pic-element, .video-element, .file-element, .normal-file, .ptt-element, .market-face-element, .lottie-face-element, ' +
+        '.face-element > img:is(.face-element__icon, [data-role="qqFace"])';
       const stickerClasses = ['market-face-element', 'lottie-face-element'];
       const wrappers = hideMediaNames && new Set(['message-content', 'mix-message__inner', 'markdown-message__inner',
-        'message-content__wrapper', 'file-message--content', 'ptt-message__inner']);
+        'message-content__wrapper', 'file-message--content', 'ptt-message__inner', 'face-element',
+        'text-element', 'text-element--other', 'text-element--self']);
       // Batch visibility/rect reads for voice transcripts before any DOM write inside the loop
       // so toggling attributes or moving sender rows never forces repeated synchronous reflows.
       const liveTranscripts = hideMediaNames
@@ -1765,6 +1767,8 @@
             return [...node.childNodes].every(child =>
               (child.nodeType === Node.ELEMENT_NODE && child.matches('.user-name, .personalization-bubble, .message-tips:empty')) || visit(child));
           }
+          if (node.parentElement === content && content.classList.contains('message-content__wrapper') &&
+              node.classList.contains('user-name')) return true;
           if (node.matches('.ptt-element__bottom-area') && node.parentElement?.classList.contains('ptt-message__inner'))
             return !hasTranscript(node);
           // QQ places these voice controls beside the bubble, not in its payload.
@@ -1772,7 +1776,11 @@
               (node.parentElement === content || node.parentElement === bubble ||
                 node.parentElement?.classList.contains('ptt-message__inner')) &&
               node.matches('sub.ptt-message__badge:empty, .ptt-translate-btn')) return true;
-          if (node.matches(media)) {
+          // QQ 9.9.36 swaps the cover and canvas inside .lottie. Only a native
+          // face bubble identifies that animation as a sticker. Keep checking
+          // its siblings so captions and replies still show the sender.
+          if (node.matches(media) || (node.classList.contains('lottie') &&
+              bubble?.matches('.mix-message__container--lottie-face, .markdown-message__container--lottie-face'))) {
             // Attachment UI (e.g. a file name or duration) isn't message text.
             // Voice transcription is actual text, even inside the player.
             if (node.matches('.ptt-element') && hasTranscript(node)) return false;
@@ -7739,7 +7747,7 @@
     const mediaHint = document.createElement('div');
     mediaHint.className = 'liuli-field__hint';
     mediaHint.dataset.liuliSettingHint = 'hideImageNames';
-    mediaHint.textContent = '适用于仅含图片、视频、文件、语音或表情包的消息，同时隐藏头衔；含文字或引用的消息不受此开关影响。';
+    mediaHint.textContent = '仅含图片、视频、文件、语音、QQ 原生表情或表情包时，隐藏昵称、头衔和身份标签。含文字或引用的消息不受影响。';
     host.appendChild(mediaHint);
     for (const [label, key, description] of [
       ['显示群头衔', 'showMessageTitles', '控制昵称旁的群头衔和等级，保留昵称和群主、管理员身份。'],

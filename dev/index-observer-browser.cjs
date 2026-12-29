@@ -376,6 +376,43 @@ const fixture = `<!doctype html><style>body{color:rgb(33,34,35);--ll-on-glass-2:
       assert.equal(counts.observerStyle, undefined);
       assert.equal(counts.observerRects, undefined);
     });
+    await testCase('native face cover, canvas, caption and recycled content use the current sender policy', () => page.evaluate(async () => {
+      const list = document.querySelector('#message-inner');
+      list.insertAdjacentHTML('beforeend', '<div class="ml-item" id="native-face"><div class="message"><div class="message-container">' +
+        '<div class="user-name"><span class="q-tag">Admin</span>Sender</div><div class="message-content__wrapper">' +
+        '<div class="msg-content-container mix-message__container mix-message__container--lottie-face">' +
+        '<div class="message-content mix-message__inner"><div class="lottie"><div class="lottie-container">' +
+        '<img class="lottie-cover"></div></div></div></div></div></div></div></div>');
+      const row = document.querySelector('#native-face');
+      const mc = row.querySelector('.message-container'), sender = mc.querySelector('.user-name');
+      const content = row.querySelector('.message-content');
+      const states = window.faceStates = [];
+      const check = async () => {
+        await new Promise(resolve => queueMicrotask(resolve));
+        states.push([mc.hasAttribute('data-liuli-media-only'), mc.querySelector('.user-name') === sender]);
+      };
+      await check();
+      row.querySelector('.lottie-container').replaceChildren(document.createElement('canvas'));
+      await check();
+      content.append('caption');
+      await check();
+      content.lastChild.remove();
+      await check();
+      row.id = 'reused-face';
+      content.parentNode.classList.remove('mix-message__container--lottie-face');
+      content.innerHTML = '<span class="text-element"><span class="text-normal">text</span></span>';
+      await check();
+      content.innerHTML = '<span class="face-element"><img class="face-element__icon"></span>';
+      await check();
+      content.insertAdjacentHTML('afterbegin', '<span class="reply-element">reply</span>');
+      await check();
+      row.remove();
+    }), async counts => {
+      assert.deepEqual(await page.evaluate(() => faceStates),
+        [true, true, false, true, false, true, false].map(hidden => [hidden, true]));
+      assert.equal(counts.observerStyle, undefined);
+      assert.equal(counts.observerRects, undefined);
+    });
     await testCase('voice transcript visibility reads come before all frame corrections', () => page.evaluate(async () => {
       const list = document.querySelector('#message-inner');
       list.insertAdjacentHTML('beforeend', testVoiceRow('voice-one', 'Transcription one') + testVoiceRow('voice-two', 'Transcription two'));

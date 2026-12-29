@@ -27,7 +27,7 @@
     ['layout','聊天消息','头像与昵称位置','消息开头 末尾 气泡内 标签','[data-liuli-setting=avatarPosition]'],
     ['layout','聊天消息','滚动时间提示','消息时间 时间戳','[data-liuli-setting=scrollTime]'],
     ['layout','聊天消息','气泡大小与最大宽度','缩放 间距 语音 留白','[data-liuli-setting=bubbleScale]'],
-    ['layout','聊天消息','隐藏昵称与身份标签','始终隐藏昵称 隐藏非文字消息 图片 群头衔 等级 管理员 省略','[data-liuli-setting=hideAllNames]'],
+    ['layout','聊天消息','隐藏昵称与身份标签','始终隐藏昵称 隐藏非文字消息 图片 QQ 原生表情 表情包 群头衔 等级 管理员 省略','[data-liuli-setting=hideAllNames]'],
     ['layout','会话列表','置顶与会话列表','折叠 分组 强调色 选中会话 空会话 QQ 图标'],
     ['layout','输入框','输入框布局','浮动 原版 TG 输入栏'],
     ['layout','输入框按钮','输入框按钮','工具栏 排序 表情 快捷按钮'],

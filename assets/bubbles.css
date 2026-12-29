@@ -1364,6 +1364,7 @@ body[data-liuli-hide-all-names] .chat-msg-area .message-container > .message-con
 body[data-liuli-hide-all-names] .chat-msg-area .message-container > .msg-content-container > .user-name,
 /* #47：只隐藏本行的发送者，不匹配引用或卡片内部的名称。 */
 body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .user-name,
+body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .message-content__wrapper > .user-name,
 body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .message-content__wrapper > .msg-content-container > .user-name,
 body[data-liuli-hide-image-names] .message-container[data-liuli-media-only] > .msg-content-container > .user-name {
   display: none !important;
