@@ -1335,6 +1335,74 @@ body[data-liuli-mini-shell] .mini-fishing-composer__send:is(.mini-fishing-compos
   background: var(--ll-surface-highest) !important;
   color: var(--ll-on-glass-2) !important;
 }
+/* 迷你窗壁纸只在控件背后磨砂。颜色跟随主题，QQ 的背景滑条仍能把衬底调到全透明。 */
+body[data-liuli-mini-wallpaper] .mini-fishing-shell {
+  --ll-mini-alpha: var(--mini-fishing-background-opacity, 1);
+  --ll-mini-glass: rgba(var(--ll-acrylic-low), calc(clamp(0.74, 0.66 + var(--ll-material-opacity) * 0.32, 0.94) * var(--ll-mini-alpha)));
+  --ll-mini-line: rgba(var(--ll-on-glass-rgb), calc(0.15 * var(--ll-mini-alpha)));
+}
+body[data-liuli-mini-wallpaper] .mini-fishing-shell__titlebar,
+body[data-liuli-mini-wallpaper] .mini-fishing-shell__tabbar,
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__content,
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__drag-hint,
+body[data-liuli-mini-wallpaper] .mini-fishing-composer::before {
+  backdrop-filter: var(--ll-material-blur);
+  -webkit-backdrop-filter: var(--ll-material-blur);
+}
+/* 标题栏外壳由 QQ 的拖动区规则打透，在内层放底色，保留原有拖动和点击区域。 */
+body[data-liuli-mini-wallpaper] .mini-fishing-window-controls,
+body[data-liuli-mini-wallpaper] .mini-fishing-shell__tabbar,
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__content,
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__drag-hint,
+body[data-liuli-mini-wallpaper] .mini-fishing-composer::before {
+  background-color: var(--ll-mini-glass) !important;
+}
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__content,
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__drag-hint {
+  box-sizing: border-box;
+  align-self: center;
+  flex: 0 1 auto;
+  margin-block: auto;
+  width: min(268px, 100% - 20px);
+  max-height: calc(100% - 12px);
+  padding: clamp(10px, 4vh, 18px) clamp(8px, 4vw, 16px) !important;
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 1px var(--ll-mini-line),
+    0 4px 14px rgba(var(--ll-shadow-rgb), calc(0.16 * var(--ll-mini-alpha)));
+}
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__icon {
+  width: clamp(32px, 100vh - 336px, 88px) !important;
+  height: clamp(32px, 100vh - 336px, 88px) !important;
+}
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__title,
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__drag-hint-text {
+  font-size: clamp(16px, 6.25vw, 20px);
+  line-height: 1.4;
+}
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__title,
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__divider,
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__entries {
+  margin-top: clamp(6px, 15vh - 44px, 16px);
+}
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__entries {
+  flex: 0 1 auto;
+  padding-bottom: 0;
+}
+body[data-liuli-mini-wallpaper] .mini-fishing-empty__divider-text,
+body[data-liuli-mini-wallpaper] .mini-fishing-content-entry-card__label,
+body[data-liuli-mini-wallpaper] .mini-fishing-window-controls__button:not(:disabled):not(:hover) {
+  color: var(--ll-on-glass) !important;
+}
+/* 输入框和工具栏共用一层，避免直接过滤编辑器、消息图片或每条滚动的气泡。 */
+body[data-liuli-mini-wallpaper] .mini-fishing-composer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: var(--ll-radius) var(--ll-radius) 0 0;
+  box-shadow: inset 0 1px 0 var(--ll-mini-line);
+}
 /* 透明度浮窗只有 QQ 复制来的样式表，没有父窗口的 body 属性。 */
 .mini-fishing-aux-overlay__panel:has(.mini-fishing-slider) {
   background: var(--ll-popup-bg) !important;

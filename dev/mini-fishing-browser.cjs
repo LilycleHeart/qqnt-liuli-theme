@@ -12,17 +12,21 @@ const mini = `<!doctype html><meta charset="utf-8"><style>
   .mini-fishing-shell{height:100%;overflow:hidden;background:white;border:1px solid transparent}
   .mini-fishing-inner{height:100%;display:flex;flex-direction:column}
   .mini-fishing-shell__titlebar{height:32px;flex:none;opacity:var(--mini-fishing-content-opacity,1)}
+  .mini-fishing-window-controls{height:100%;-webkit-app-region:drag}
   .mini-fishing-shell__body{flex:1;min-height:0;overflow:hidden}
   .mini-fishing-empty{height:100%;padding:8px}
-  .mini-fishing-empty__drop-zone{height:100%;overflow:hidden;border:1px dashed gray}
-  .mini-fishing-empty__content{height:100%;display:flex;flex-direction:column;align-items:center;overflow:hidden;padding:64px 36px 0}
-  .mini-fishing-empty__icon{flex:none}
-  .mini-fishing-empty__title{font:20px/28px sans-serif;margin-top:16px;text-align:center;white-space:nowrap}
-  .mini-fishing-empty__divider{margin-top:16px;line-height:22px}
+  .mini-fishing-empty__drop-zone{height:100%;display:flex;flex-direction:column;overflow:hidden;border:1px dashed gray}
+  .mini-fishing-empty__content{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;
+    overflow:hidden;padding:64px 36px 0;opacity:var(--mini-fishing-content-opacity,1)}
+  .mini-fishing-empty__icon{flex:none;background:repeating-linear-gradient(90deg,black 0 4px,white 4px 8px)}
+  .mini-fishing-empty__title{flex:none;font:20px/28px sans-serif;margin-top:16px;text-align:center;white-space:nowrap}
+  .mini-fishing-empty__divider{flex:none;margin-top:16px;line-height:22px}
   .mini-fishing-empty__entries{display:grid;place-content:start center;grid-template-columns:repeat(3,72px);
     width:100%;gap:8px;overflow-y:auto;margin-top:16px;padding-bottom:16px;min-height:0;flex:1}
   .mini-fishing-content-entry-card{width:72px;height:72px;border-radius:8px;padding:0;border:none}
   .mini-fishing-conversation{height:100%;background:#111;display:flex;flex-direction:column;justify-content:flex-end}
+  .mini-fishing-composer{position:relative;min-height:96px}
+  .mini-fishing-composer__editor{height:48px}
   .mini-fishing-composer__footer{display:flex;align-items:center;padding:8px 12px;justify-content:space-between}
   .mini-fishing-composer__func-bar{display:flex;gap:6px}
   .mini-fishing-composer__func-bar button{width:30px;height:30px}
@@ -33,10 +37,12 @@ const mini = `<!doctype html><meta charset="utf-8"><style>
 </style>
 <body q-platform="win32" q-theme="dark" window-name="MiniFishingWindow" class="q-theme-tokens-dark">
 <div id="app"><div class="mini-fishing-page"><div class="mini-fishing-content"><div class="mini-fishing-shell">
-<div class="mini-fishing-inner"><div class="mini-fishing-shell__titlebar"></div><div class="mini-fishing-shell__body">
+<div class="mini-fishing-inner"><div class="mini-fishing-shell__titlebar"><div class="mini-fishing-window-controls"></div></div>
+<div class="mini-fishing-shell__body">
 <div class="mini-fishing-empty"><div class="mini-fishing-empty__drop-zone"><div class="mini-fishing-empty__content">
 <i class="mini-fishing-empty__icon" style="width:100px;height:100px"></i>
-<div class="mini-fishing-empty__title">拖拽QQ聊天到迷你窗<br>帮你守护隐私</div><div class="mini-fishing-empty__divider">或添加以下内容</div>
+<div class="mini-fishing-empty__title">拖拽QQ聊天到迷你窗<br>帮你守护隐私</div>
+<div class="mini-fishing-empty__divider"><span class="mini-fishing-empty__divider-text">或添加以下内容</span></div>
 <div class="mini-fishing-empty__entries">${['聊天','小说','自选股'].map(name =>
     '<button class="mini-fishing-content-entry-card"><span class="mini-fishing-content-entry-card__label">' + name + '</span></button>').join('')}
 </div></div></div></div></div></div></div></div></div></div>`;
@@ -77,8 +83,80 @@ async function paint(page) {
     const ctx = canvas.getContext('2d');
     ctx.drawImage(image, 0, 0);
     const pixel = (x,y) => [...ctx.getImageData(x,y,1,1).data];
-    return { corner: pixel(16,16)[3], outside: pixel(3,80)[3], center: pixel(175,240) };
+    // Sample a stripe pattern both under the glass and in an exposed margin.
+    const range = (x,y) => {
+      const row = Array.from({length:48},(_,i) => pixel(x+i,y)[0]);
+      return Math.max(...row)-Math.min(...row);
+    };
+    return { corner: pixel(16,16)[3], outside: pixel(3,80)[3], center: pixel(175,240),
+      card: pixel(76,160), wall: range(60,85), glass: range(60,160), icon: range(151,160),
+      title: range(60,30), editor: range(60,423) };
   }, png.toString('base64'));
+}
+
+async function checkGlass(page, panel, empty) {
+  const shell = page.locator('.mini-fishing-shell');
+  const pattern = image => shell.evaluate((n, image) => n.style.setProperty('--ll-mini-image',image), image);
+  const stripes = 'repeating-linear-gradient(90deg, black 0 4px, white 4px 8px)';
+  await pattern(stripes);
+  const chat = await paint(page);
+  assert(chat.wall > 200 && chat.editor < 12 && chat.title < 12, JSON.stringify(chat));
+  const editor = page.locator('.mini-fishing-composer__editor');
+  assert(await editor.evaluate(n => {
+    const r = n.getBoundingClientRect();
+    return getComputedStyle(n).filter === 'none' && getComputedStyle(n).backdropFilter === 'none' &&
+      n.contains(document.elementFromPoint(r.x + 30, r.y + 24));
+  }), 'composer must leave the editor visible and interactive');
+  const content = page.locator('.mini-fishing-shell__body');
+  const composer = await content.evaluate((n, html) => {
+    const prev = n.innerHTML;
+    n.innerHTML = html;
+    return prev;
+  }, empty);
+  for (const [width,height] of [[350,510],[320,480],[300,380],[300,340],[280,320],[480,600]]) {
+    await page.setViewportSize({width,height});
+    const {cards,overflow} = await cardMetrics(page);
+    assert(overflow === 0 && cards.length === 3 && cards.every(b => b.gap >= -0.1 && b.reachable && b.text && b.height === 72),
+      JSON.stringify({width,height,cards,overflow}));
+    assert(await page.locator('.mini-fishing-empty__content').evaluate(n => {
+      const rect = n.getBoundingClientRect(), outer = n.parentElement.getBoundingClientRect();
+      return rect.left > outer.left && rect.right < outer.right && rect.top > outer.top && rect.bottom < outer.bottom &&
+        n.scrollWidth <= n.clientWidth && n.scrollHeight <= n.clientHeight;
+    }), 'glass card does not fit ' + width + ' x ' + height);
+  }
+  await page.setViewportSize({width:350,height:510});
+  const sample = await paint(page);
+  assert(sample.wall > 200 && sample.icon > 200 && sample.glass < 12 && sample.title < 12,JSON.stringify(sample));
+  await shell.evaluate(n => n.style.setProperty('--mini-fishing-content-opacity', '0.97'));
+  const translucent = await paint(page);
+  assert(translucent.glass < 24 && translucent.icon > 200, 'opacity must not isolate the blur from its backdrop');
+  await shell.evaluate(n => n.style.removeProperty('--mini-fishing-content-opacity'));
+  const luminance = c => c.slice(0,3).reduce((total, byte, i) => {
+    const v = byte / 255;
+    return total + [0.2126,0.7152,0.0722][i] * (v <= .04045 ? v / 12.92 : ((v+.055)/1.055)**2.4);
+  },0);
+  const contrast = {};
+  for (const [mode,wall] of [['dark','white'],['light','black']]) {
+    await panel.evaluate(mode => localStorage.setItem('liuli-dsh-mode', mode),mode);
+    await page.waitForFunction(mode => document.body.dataset.liuliDark === (mode === 'dark'?'1':'0'),mode);
+    await pattern('linear-gradient(' + wall + ',' + wall + ')');
+    const fg = await page.locator('.mini-fishing-empty__divider-text').evaluate(n => getComputedStyle(n).color.match(/\d+/g).map(Number));
+    const a = luminance(fg), b = luminance((await paint(page)).card);
+    const ratio = (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+    assert(ratio >= 4.5, mode + ' contrast ' + ratio);
+    contrast[mode] = Number(ratio.toFixed(2));
+  }
+  await panel.evaluate(() => localStorage.removeItem('liuli-dsh-mode'));
+  await page.waitForFunction(() => document.body.dataset.liuliDark === '1');
+  await shell.evaluate(n => n.style.setProperty('--mini-fishing-background-opacity', '0'));
+  assert.equal((await paint(page)).card[3], 0, 'fully transparent background leaves no glass fill');
+  await shell.evaluate(n => {
+    n.style.removeProperty('--ll-mini-image');
+    n.style.removeProperty('--mini-fishing-background-opacity');
+  });
+  await content.evaluate((n, html) => { n.innerHTML = html; }, composer);
+  console.log('Glass samples',JSON.stringify({wall:sample.wall,icon:sample.icon,glass:sample.glass,
+    title:sample.title,editor:chat.editor,contrast}));
 }
 
 // As in QQ, a plain, unnamed auxiliary document gets copies of the parent's
@@ -134,7 +212,8 @@ async function main() {
     await page.goto('https://liuli.test/index.html#/mini-fishing');
     assert.equal((await cardMetrics(page)).cards[0].gap,-2);
     await page.evaluate(w => {
-      localStorage.setItem('liuli-dsh-settings', JSON.stringify({colorSource:'custom',customColor:'#ca4573',chatStyle:'tim',dimDark:0}));
+      localStorage.setItem('liuli-dsh-settings', JSON.stringify({colorSource:'custom',customColor:'#ca4573',chatStyle:'tim',
+        dimDark:0,dimLight:0,blur:10,opacity:0.3}));
       localStorage.setItem('liuli-dsh-wallpaper', JSON.stringify(w));
     }, first);
     await boot(page);
@@ -154,10 +233,13 @@ async function main() {
         JSON.stringify({width,height,cards}));
     }
     await page.setViewportSize({width:350,height:510});
-    await page.locator('.mini-fishing-shell__body').evaluate(n => {
-      n.innerHTML = '<div class="mini-fishing-conversation"><div class="mini-fishing-composer__footer">' +
+    const empty = await page.locator('.mini-fishing-shell__body').evaluate(n => {
+      const html = n.innerHTML;
+      n.innerHTML = '<div class="mini-fishing-conversation"><div class="mini-fishing-composer">' +
+        '<div class="mini-fishing-composer__editor" contenteditable="true"></div><div class="mini-fishing-composer__footer">' +
         '<div class="mini-fishing-composer__func-bar">' + '<button></button>'.repeat(4) +
-        '</div><div class="mini-fishing-composer__send mini-fishing-composer__send--disabled"><span>发送</span></div></div></div>';
+        '</div><div class="mini-fishing-composer__send mini-fishing-composer__send--disabled"><span>发送</span></div></div></div></div>';
+      return html;
     });
     const send = page.locator('.mini-fishing-composer__send');
     const state = () => send.evaluate(n => {
@@ -206,6 +288,7 @@ async function main() {
     assert.equal(pixels.corner,0);
     assert.equal(pixels.outside,0);
     assert(pixels.center[0]>170 && pixels.center[2]<100 && pixels.center[3]===255,JSON.stringify(pixels));
+    await checkGlass(page, panel, empty);
     await panel.evaluate(() => {
       const cfg = JSON.parse(localStorage.getItem('liuli-dsh-settings'));
       localStorage.setItem('liuli-dsh-settings',JSON.stringify({...cfg, customColor:'#07862e'}));
@@ -257,8 +340,10 @@ async function main() {
     }
     await toggle(false);
     assert(!(await layer()).image && !(await layer()).saved);
+    assert.equal(await page.locator('.mini-fishing-empty__content').evaluate(n => getComputedStyle(n).backdropFilter),
+      'none', 'turning off the wallpaper should restore the original empty state');
     assert.deepEqual(errors,[]);
-    console.log('PASS mini cards, composer, popup palette, settings search/sync, alpha, crop, tuning, poster and route reuse');
+    console.log('PASS mini cards, glass pixels, contrast, editor, popup palette, settings sync, alpha, crop, tuning, poster and route reuse');
   } finally {
     await browser.close();
   }
