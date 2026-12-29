@@ -2842,19 +2842,22 @@
         // 点击会话切换时由 installSwitchMotion 的控制器负责这一段（它要等滚动稳定），这里跳过
         if (first && !motion.reduced) {
           const area = document.querySelector('.chat-msg-area');
-          if (area && !area.hasAttribute('data-ll-switching') && typeof area.animate === 'function')
+          if (area && !area.hasAttribute('data-ll-switching') &&
+              !window.__liuliRowEntryMotion?.isScrolling(area) &&
+              !window.__liuliRowEntryMotion?.isHistory?.(area) &&
+              typeof area.animate === 'function')
             motion.play(
               area,
               [
                 { opacity: 0, transform: 'translateY(10px)' },
                 { opacity: 1, transform: 'none' }
               ],
-              { duration: 280, easing: LL_EASE }
+              { duration: 280, easing: LL_EASE, rowEntry: true }
             );
         }
         return;
       }
-      // New rows animate synchronously in llHandleAdded, before their first
+      // New rows animate synchronously in installRowEntryMotion, before their first
       // paint. A second wrapper animation in this rAF pass made visible rows
       // jump back to opacity zero, and mistook virtual history for live IDs.
     } catch (e) {}
@@ -2862,8 +2865,8 @@
 
   /* ---------- 消息入场：级联 ----------
    * 只给两种情况做动画，滚动加载历史时不做（否则一滚就闪）：
-   *   1. 刚切到一个会话：600ms 内出现的消息，从下往上依次浮入，每条错开 28ms，最多 14 条
-   *   2. 新消息：加到列表最末尾的那条
+   *   1. 正常切到一个会话，列表稳定后依次浮入，每条错开 28ms，最多 14 条
+   *   2. 停在最新位置时到达的新消息。向前补入和回收重挂的历史行直接显示。
    * 动画只用 opacity + transform，交给合成层，不触发排版。 */
   let llEnterPeer = '';
   let llEnterUntil = 0;
@@ -2929,8 +2932,15 @@
 
   function installRowEntryMotion() {
     window.__liuliRowEntryMotion?.dispose();
-    let peer = '', highTime = 0, highSeq = null, disposed = false, activeArea = null;
-    const seen = new Set(), scrolling = new WeakMap(), legacyEntries = new Map();
+    let peer = '', highTime = 0, highSeq = null, disposed = false, activeArea = null, draggingScope = null;
+    const seen = new Set(), scrolling = new WeakMap(), historyUntil = new WeakMap(), legacyEntries = new Map();
+    const markHistory = (area, now) => {
+      if (area) historyUntil.set(area, now + 320);
+    };
+    const isHistory = node => {
+      const scope = scopeOf(node) || node;
+      return (historyUntil.get(scope) || 0) > performance.now();
+    };
     // Runs on every scroll/pointer/key event. A manual ancestor walk that only
     // reads `className` measured 0.82 µs vs 7.69 µs for the two-selector
     // closest(), and the two are equivalent for these two scope classes.
@@ -2945,7 +2955,7 @@
     };
     const isScrolling = node => {
       const scope = scopeOf(node) || node;
-      return (scrolling.get(scope) || 0) > performance.now();
+      return (scope && scope === draggingScope) || (scrolling.get(scope) || 0) > performance.now();
     };
     const recordOf = row => {
       try { return window.LiuliQQ?.messageRecord(row.querySelector('.message') || row) || null; } catch (_) { return null; }
@@ -3008,6 +3018,7 @@
       motion.cancelEntries?.(scope);
     }
     function atTail(area) {
+      if (area.querySelector('.chat-msg-area__tip--bottom .downward')) return false;
       const scroller = area.querySelector('#ml-root, .ml-root') || area.querySelector('.chat-msg-area__vlist') || area;
       const extent = scroller.scrollHeight - scroller.clientHeight;
       if (extent <= 4) return true;
@@ -3050,6 +3061,7 @@
       for (const row of rows) {
         if (row.closest('.viewport-list__measure')) continue;
         const record = recordsByRow.has(row) ? recordsByRow.get(row) : recordOf(row);
+        recordsByRow.set(row, record);
         const id = idOf(row, record), time = Number(record?.msgTime), seq = seqOf(record);
         const unseen = id && !seen.has(id);
         // DOM tail position and a larger random message ID are not evidence of
@@ -3060,23 +3072,43 @@
       }
       // History mounts never need tail geometry. Decide from the native record
       // first, then read scroll bounds only for plausible live deliveries.
-      if (fresh.length && !document.hidden && !motion.reduced &&
-          (scrolling.get(area) || 0) < performance.now() && atTail(area)) llAnimateEnter(fresh);
+      if (!fresh.length || document.hidden || motion.reduced || isScrolling(area)) return;
+      // A reversed list can briefly report scrollTop=0 while it swaps pages.
+      // A recently sent message in an older virtual window is still history.
+      const loaded = window.LiuliQQ?.loadedMessageSequence?.(area)?.entries;
+      const last = loaded?.[loaded.length - 1];
+      if (last?.id && !fresh.some(row => idOf(row, recordsByRow.get(row)) === last.id)) return;
+      if (atTail(area)) llAnimateEnter(fresh);
+    }
+    function endDrag() {
+      if (!draggingScope) return;
+      scrolling.set(draggingScope, performance.now() + 240);
+      draggingScope = null;
     }
     function userScroll(event) {
       const scope = scopeOf(event.target);
       if (!scope) return;
       if (event.type === 'keydown' && (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key) ||
           event.target.closest('input,textarea,[contenteditable="true"]'))) return;
-      if (event.type === 'pointerdown' && !event.target.closest('.v-scrollbar,.v-scrollbar-thumb,.v-scrollbar-track')) return;
+      if (event.type === 'pointerdown') {
+        if (!event.target.closest('.v-scrollbar,.v-scrollbar-thumb,.v-scrollbar-track')) return;
+        draggingScope = scope;
+      }
       const now = performance.now();
       const alreadyScrolling = (scrolling.get(scope) || 0) > now;
       scrolling.set(scope, now + 240);
+      if (scope.classList.contains('chat-msg-area')) {
+        const upward = event.type === 'wheel' ? event.deltaY < 0 :
+          event.type === 'keydown' ? ['ArrowUp','PageUp','Home'].includes(event.key) || (event.key === ' ' && event.shiftKey) :
+          event.type === 'touchmove' || event.type === 'pointerdown';
+        if (upward || isHistory(scope)) markHistory(scope, now);
+        if (upward) window.__liuliSwitchMotion?.skipMessageEntry?.(scope);
+      }
       if (!alreadyScrolling) cancelScope(scope);
     }
     function onScroll(event) {
       const scope = scopeOf(event.target);
-      if (scope && (scrolling.get(scope) || 0) > performance.now()) userScroll(event);
+      if (scope && (scope === draggingScope || (scrolling.get(scope) || 0) > performance.now())) userScroll(event);
     }
     const observer = new MutationObserver(records => {
       const scrollingActive = activeArea?.isConnected && isScrolling(activeArea);
@@ -3101,7 +3133,17 @@
             if (node.matches('.ml-item,.recent-contact-item')) cancelRow(node);
             cancelScope(node);
           }
-          if (scrollingActive && record.target.classList?.contains('ml-list') && activeArea.contains(record.target)) {
+          const listChange = record.addedNodes.length && record.target.classList?.contains('ml-list') &&
+            activeArea?.contains(record.target);
+          // QQ's outer scroller is reversed, but its inner rows run oldest
+          // to newest. A page inserted before existing rows is never live,
+          // even if it arrived after the input timer or has a recent timestamp.
+          let next = listChange ? (record.nextSibling?.nodeType === 1
+            ? record.nextSibling : record.nextSibling?.nextElementSibling) : null;
+          while (next && !next.classList?.contains('ml-item')) next = next.nextElementSibling;
+          const prepended = !!next && !activeArea.hasAttribute('data-ll-switching');
+          if (listChange && (scrollingActive || prepended)) {
+            if (prepended) markHistory(activeArea, performance.now());
             for (const node of record.addedNodes) {
               if (node.nodeType === 1 && node.id && node.classList?.contains('ml-item')) remember(node, null);
             }
@@ -3118,14 +3160,19 @@
     observer.observe(document.body, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['id', 'data-contact-id'] });
     for (const name of ['wheel', 'touchmove', 'keydown', 'pointerdown']) document.addEventListener(name, userScroll, { capture: true, passive: true });
+    for (const name of ['pointerup', 'pointercancel']) document.addEventListener(name, endDrag, { capture: true, passive: true });
+    window.addEventListener('blur', endDrag, { passive: true });
     document.addEventListener('scroll', onScroll, { capture: true, passive: true });
     const api = {
       added, refresh: seed, cancel: cancelScope, trackLegacyEntry,
-      isScrolling,
+      isScrolling, isHistory,
       dispose() {
         if (disposed) return;
         disposed = true; observer.disconnect();
+        draggingScope = null;
         for (const name of ['wheel', 'touchmove', 'keydown', 'pointerdown']) document.removeEventListener(name, userScroll, true);
+        for (const name of ['pointerup', 'pointercancel']) document.removeEventListener(name, endDrag, true);
+        window.removeEventListener('blur', endDrag);
         document.removeEventListener('scroll', onScroll, true);
         for (const scope of document.querySelectorAll('.chat-msg-area,.recent-contact')) cancelScope(scope);
         for (const row of legacyEntries.keys()) cancelRow(row);
@@ -3248,7 +3295,7 @@
     function swEnter(el) {
       if (!el || !el.isConnected) return;
       try {
-        motion.play(el, SW_IN_FRAMES, { duration: 220, easing: LL_EASE });
+        motion.play(el, SW_IN_FRAMES, { duration: 220, easing: LL_EASE, rowEntry: el.matches(SW_AREA) });
       } catch (e) {}
     }
     function swAreaReady() {
@@ -3390,6 +3437,14 @@
       }
       const prevArea = st.areaEl;
       st.areaEl = area;
+      if (st.skipEntry) {
+        st.messagesDone = true;
+        window.__liuliSidePaneMotion?.messageReady();
+        swDropExit(st.exits, prevArea);
+        swDropExit(st.exits, area);
+        swAreaReady();
+        return;
+      }
       // 切换会话时先测最后一个非测量行；不可见才倒序扫描剩余行。
       const bounds = area.getBoundingClientRect();
       const candidates = Array.from(area.querySelectorAll('.ml-item'))
@@ -3466,7 +3521,7 @@
           const el = document.querySelector(SW_AREA);
           swDropExit(st.exits, st.areaEl);
           swDropExit(st.exits, el);
-          swEnter(el);
+          if (!st.skipEntry) swEnter(el);
         }
       } catch (e) {}
       swFinish(st);
@@ -3670,7 +3725,10 @@
       noticeMo.observe(document.body, { childList: true, subtree: true });
     } catch (e) {}
     swBindNotice();
-    const controller = { peerKey: llMessagePeerKey, holdArea(area) {
+    const controller = { peerKey: llMessagePeerKey, skipMessageEntry(area) {
+      if (round && !round.messagesDone && (area === round.areaEl || area === document.querySelector(SW_AREA)))
+        round.skipEntry = true;
+    }, holdArea(area) {
       if (!round || round.messagesDone || !area?.isConnected) return;
       if (!round.exits.has(area)) swExit(round.exits, area);
       // A replacement message area has no outgoing effect to hold it hidden.

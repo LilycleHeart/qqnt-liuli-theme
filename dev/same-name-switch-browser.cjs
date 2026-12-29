@@ -143,7 +143,7 @@ async function switchTo(page, id, options = {}) {
   fs.mkdirSync(output, { recursive: true });
   const browser = await chromium.launch({ headless: true, executablePath });
   const report = { scope: 'Production identity helpers, switch controller, guard and WAAPI against native-shaped records; no live QQ operations', cases: [], errors: [] };
-  const cases = ['cold-selection-first', 'cached-same-title', 'area-replacement', 'mixed-old-peer-middle', 'rapid-switch-and-type-key', 'selected-reclick', 'controller-lifecycle', 'empty-timeout'];
+  const cases = ['cold-selection-first', 'cached-same-title', 'area-replacement', 'mixed-old-peer-middle', 'rapid-switch-and-type-key', 'selected-reclick', 'scroll-up-skips-entry', 'controller-lifecycle', 'empty-timeout'];
   try {
     for (const name of cases) {
       const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
@@ -202,6 +202,14 @@ async function switchTo(page, id, options = {}) {
           await page.evaluate(() => window.press('a'));
           await page.waitForTimeout(180);
           assert.equal((await page.evaluate(() => window.events)).filter(event => ['entry', 'exit'].includes(event.kind)).length, 0, 'Selected item replayed switch animation');
+          result.visibility = await visible(page);
+        } else if (name === 'scroll-up-skips-entry') {
+          await page.evaluate(() => { window.press('b'); window.select('b'); window.__liuliSwitchMotion.skipMessageEntry(document.querySelector('.chat-msg-area')); });
+          await page.evaluate(() => window.setMessages('b'));
+          await page.waitForFunction(() => !document.querySelector('.chat-msg-area').hasAttribute('data-ll-switching'));
+          await page.waitForTimeout(120);
+          assert.equal(entries(await page.evaluate(() => window.events)).length, 0, 'Upward scroll during switch still played area entry');
+          assert.equal(await page.locator('.ml-item.ll-enter').count(), 0, 'Upward scroll during switch still played row cascade');
           result.visibility = await visible(page);
         } else if (name === 'controller-lifecycle') {
           await page.evaluate(() => { window.press('b'); window.__liuliSwitchMotion.dispose(); });

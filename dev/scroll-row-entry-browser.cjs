@@ -40,6 +40,110 @@ const readProbe = `(()=>{
 const runtime = `(()=>{const motion=LiuliMotion,LL_ENTER_MAX=14;${helper('llAnimateEnter')} ${helper('installRowEntryMotion')}window.coldEnter=llAnimateEnter;installRowEntryMotion();})();`;
 const legacy = `(()=>{const motion=LiuliMotion,LL_EASE='ease';let llEnterPeer='peer',llEnterUntil=0;const LL_ENTER_MAX=14;const llMsgSeen={chat:'peer',max:10n};const llChatKey=()=> 'peer',llCurrentPeer=()=> 'peer';${['llMsgId','llMotionPass','llAnimateEnter','llHandleAdded'].map(n=>helper(n,before)).join('\n')}window.oldEntry=(records)=>{llHandleAdded(records);requestAnimationFrame(()=>llMotionPass([...document.querySelectorAll('.ml-item')]));};new MutationObserver(records=>window.oldEntry(records)).observe(document.querySelector('.ml-root'),{childList:true});window.coldEnter=llAnimateEnter;})();`;
 async function settled(page) { await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))); }
+async function checkHistory(page,report) {
+  const layout = fs.readFileSync(path.join(root,'assets/layout.css'),'utf8');
+  await page.setContent(fixture());
+  await page.addStyleTag({content:layout});
+  await page.addStyleTag({content:`
+    .message-container,.gray-tip-message{transition-duration:300ms}
+    .message-container{display:grid;grid-template-columns:32px 1fr;padding:8px 20px}
+    .message-container.message-container--align-right{grid-template-columns:1fr 32px;padding:12px 24px}
+    .ml-list{flex:none}
+    @keyframes native-skin{to{background-position:1px 0}}
+    .personalization-bubble{animation:native-skin 1s infinite}
+  `});
+  await page.evaluate(html=>{
+    const root=document.querySelector('.ml-root');
+    root.id='ml-root';
+    root.innerHTML='<div class="ml-list">'+html+'</div><div class="v-scrollbar-track"><div class="v-scrollbar-thumb"></div></div>';
+  },[10,11,12,13].map(id=>row(id,now()-30)).join(''));
+  await page.addScriptTag({content:setup});
+  await page.addScriptTag({content:motion});
+  await page.addScriptTag({content:readProbe});
+  await page.addScriptTag({content:runtime});
+  const area=page.locator('.chat-msg-area'),list=page.locator('.ml-list');
+  await area.evaluate(el=>{
+    window.entryEvents=[];
+    window.rowTransitions=[];
+    el.addEventListener('animationstart',e=>{
+      if (e.animationName==='ll-msg-enter') window.entryEvents.push(e.target.id);
+    },true);
+    el.addEventListener('transitionrun',e=>{
+      if (e.target.matches?.('.message-container,.avatar-span,.gray-tip-message'))
+        window.rowTransitions.push(e.target.className+':'+e.propertyName);
+    },true);
+    el.dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:-120}));
+  });
+  await page.waitForTimeout(410);
+  // Simulate a late page with a misleadingly recent timestamp and no sequence.
+  // The old implementation treated this as a live delivery at scrollTop=0.
+  const recent=row(81,now(),81).replace('data-seq="81"','');
+  await list.evaluate((el,html)=>{
+    window.startEntryReads();
+    el.insertAdjacentHTML('afterbegin',html);
+  },recent);
+  await settled(page);
+  const reads=await page.evaluate(()=>stopEntryReads());
+  assert.deepEqual(reads,{},'prepending history must not read layout or message records');
+  assert.equal(await page.locator('.ml-item.ll-enter').count(),0);
+  assert.deepEqual(await page.evaluate(()=>window.entryEvents),[]);
+  // Even after the scroll burst ends, late personalization skins, recycled
+  // align-right flips and gray-tip rows must settle immediately with zero
+  // layout transitions, while native skin animations keep playing.
+  await page.waitForTimeout(410);
+  const item=page.locator('[id="81"]');
+  await item.evaluate(n=>{
+    n.querySelector('.message').setAttribute('data-liuli-native-bubble','');
+    n.querySelector('.message-content__wrapper').insertAdjacentHTML('afterbegin',
+      '<div class="personalization-bubble"></div>');
+    n.querySelector('.message-container').classList.add('message-container--align-right');
+    n.insertAdjacentHTML('beforeend','<div class="gray-tip-message" style="padding:4px">tip</div>');
+    void n.offsetWidth;
+    n.querySelector('.gray-tip-message').style.padding='10px';
+  });
+  await settled(page);
+  assert.deepEqual(await item.evaluate(n=>{
+    const row=n.querySelector('.message-container'),skin=n.querySelector('.personalization-bubble');
+    const tip=n.querySelector('.gray-tip-message');
+    const transitions=row.getAnimations().filter(a=>a instanceof CSSTransition).length +
+      tip.getAnimations().filter(a=>a instanceof CSSTransition).length;
+    return [getComputedStyle(row).transitionDuration,getComputedStyle(row).paddingTop,
+      getComputedStyle(tip).transitionDuration,transitions,
+      getComputedStyle(skin).animationPlayState,skin.getAnimations().length];
+  }),['0s','12px','0s',0,'running',1], 'row geometry must settle immediately while skin animation keeps playing');
+  assert.deepEqual(await page.evaluate(()=>window.rowTransitions),[],'no layout transitions may start on row containers');
+  // Holding the scrollbar thumb longer than 240ms before dragging still counts as scrolling.
+  await page.locator('.v-scrollbar-thumb').evaluate(n=>n.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true})));
+  await page.waitForTimeout(300);
+  await page.evaluate(()=>{LiuliQQ.loadedMessageSequence=()=>({entries:[{id:'85'}]});});
+  await list.evaluate((n,html)=>n.insertAdjacentHTML('beforeend',html),row(85,now(),85));
+  await settled(page);
+  assert.equal(await page.locator('.ml-item.ll-enter').count(),0,'scrollbar drag hold allowed entry animation');
+  await page.evaluate(()=>document.dispatchEvent(new PointerEvent('pointerup',{bubbles:true})));
+  await page.waitForTimeout(300);
+  // Even a replacement list can contain recent rows. QQ's native latest
+  // sequence and the return-to-bottom arrow are both stronger tail signals.
+  await page.evaluate(()=>{LiuliQQ.loadedMessageSequence=()=>({entries:[{id:'999'}]})});
+  await list.evaluate((n,html)=>n.insertAdjacentHTML('beforeend',html),row(82,now(),82));
+  await settled(page);
+  assert.equal(await page.locator('.ml-item.ll-enter').count(),0);
+  await area.evaluate(n=>{
+    delete LiuliQQ.loadedMessageSequence;
+    n.insertAdjacentHTML('beforeend','<div class="chat-msg-area__tip--bottom"><i class="downward"></i></div>');
+  });
+  await list.evaluate((n,html)=>n.insertAdjacentHTML('beforeend',html),row(83,now(),83));
+  await settled(page);
+  assert.equal(await page.locator('.ml-item.ll-enter').count(),0);
+  await area.locator('.chat-msg-area__tip--bottom').evaluate(n=>n.remove());
+  await page.evaluate(()=>{LiuliQQ.loadedMessageSequence=()=>({entries:[{id:'84'}]});});
+  await list.evaluate((n,html)=>n.insertAdjacentHTML('beforeend',html),row(84,now(),84));
+  await settled(page);
+  assert.equal(await page.locator('[id="84"].ll-enter').count(),1,'live-tail delivery lost its animation');
+  await area.evaluate(el=>el.dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:-120})));
+  assert.equal(await page.locator('.ml-item.ll-enter').count(),0,'upward input did not cancel running entry');
+  await page.evaluate(()=>window.__liuliRowEntryMotion.dispose());
+  report.cases.push('Delayed history prepends, native grid transitions, scrollbar drag, virtual tail and live-tail delivery');
+}
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.argv[3] ? { executablePath: process.argv[3] } : {}) });
   const report = { scope: 'Production insertion controller and exact pre-fix closure in isolated Chromium; no QQ state writes or FPS claims', cases: [], passed: false };
@@ -70,6 +174,9 @@ async function settled(page) { await page.evaluate(() => new Promise(resolve => 
     assert.equal(await chatKeyPage.evaluate(() => chatKeyRecordReads), 0, 'The header fallback should not scan message records');
     report.cases.push('Chat-key checks use the selected contact or header without scanning mounted messages');
     await chatKeyPage.close();
+    const historyPage=await browser.newPage();
+    await checkHistory(historyPage,report);
+    await historyPage.close();
     for (const mode of ['production', 'legacy-compatibility']) {
       const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
       const errors = []; page.on('pageerror', error => errors.push(error.message));

@@ -796,12 +796,18 @@ body[data-liuli-scope="main"][data-liuli-r-nav] #liuli-nav-handle {
 }
 
 /* ── 消息区即时生效 ──
- * QQ 给 .message-container 写了 transition: all 0.3s，
- * 分组属性一改，圆角/间距/位置都会慢慢动过去，看起来像「过一会儿才生效」。 */
-@scope (:root) to (.container--personalization, [data-liuli-native-bubble]) {
+ * QQ 给 .message-container / .gray-tip-message 写了 transition-duration: 0.3s
+ * （默认 transition-property: all），分组属性改变、虚拟列表复用或个性气泡切回
+ * 原生布局时，网格列宽、内边距、头像和气泡位置都会慢慢滑过去。
+ * 只关闭行布局外壳的过渡，不碰 .msg-content-container.container--personalization
+ * 及其装扮伪元素、动态表情与媒体的原生动画。 */
 .message-container,
-.message-container .msg-content-container,
-.message-container > .avatar-span {
+.message-container > .avatar-span,
+.gray-tip-message {
+  transition: none !important;
+}
+@scope (:root) to (.container--personalization, [data-liuli-native-bubble]) {
+.message-container .msg-content-container {
   transition: none !important;
 }
 } /* QQ 个性气泡使用原生样式 */
