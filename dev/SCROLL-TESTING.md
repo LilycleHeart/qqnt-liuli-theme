@@ -14,11 +14,15 @@
 # 必测。只跑一轮时仍须完整持续上滚。
 node dev/qq-extreme-scroll.cjs --latest
 
+# 独立窗口故障复测。只打开一个已读群的独立聊天窗口，回到最新消息。
+node dev/qq-extreme-scroll.cjs --detached --latest --visible
+
 # 视频壁纸对照。预热之后交错跑 4 对，暂停和播放各 4 轮。
 node dev/qq-extreme-scroll.cjs --latest --warmup --video-ab
 ```
 
-- `--latest` 核对已读群聊与可见消息的首尾。QQ 会分批回收消息，恢复同一 scrollTop 不等于同一批历史。采样结束后允许向下触发 QQ 的回到底部按钮，只在已读且没有草稿时点击。每轮记录起点 `before`、终点 `after` 和复位结果 `restoredPosition`。恢复失败时标记该轮无效并中止。非群聊单轮可去掉此选项，无法保证还原相同历史时需注明。
+- `--detached` 只连接唯一可见的 `#/chat`，必须搭配 `--latest`。先在会话列表确认该群已读，独立窗口没有左侧未读角标可供核对。脚本在窗口内检查群聊身份、草稿、提示和可见行，切换群聊或复用窗口会中止测试。群标识仅在窗口内比对。主窗口与独立窗口分开报告。
+- `--latest` 核对已读群聊与可见消息的首尾。QQ 会分批回收消息，恢复同一 scrollTop 不等于同一批历史。采样结束后允许向下触发 QQ 的回到底部按钮，只在已读且没有草稿时点击。每轮记录起点 `before`、终点 `after` 和复位结果 `restoredPosition`。恢复失败时标记该轮无效并中止。主窗口非群聊单轮可去掉此选项，无法保证还原相同历史时需注明。
 - `--seconds=30` 可延长每轮，允许 15 至 60 秒。`--pairs=1` 至 `--pairs=4` 控制视频对照次数，`--play-first` 调换首轮顺序。`--visible` 不激活 QQ，只用于窗口可见、焦点稳定的场合，前台与非前台组分开报告。默认会在开始前激活 QQ 一次。
 - 默认只在计时窗外读取滚动坐标，避免在每个滚动回调里主动触发布局。如果要排查滚动锚点，另跑一轮 `node dev/qq-extreme-scroll.cjs --latest --scroll-positions`。该选项补充向上累计像素 `advanced` 和反向修正像素 `adjusted`，默认两项为 `null`。两组对照应使用一致的采样选项。
 - `--out=文件名.json` 写入新文件。默认使用随机文件名，保留各轮数字与中断原因。Windows 上可选 PowerShell 7 采样进程组计数器。缺少计数器的数据留空，不能填成零。

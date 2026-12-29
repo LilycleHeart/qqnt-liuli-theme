@@ -1,7 +1,65 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { profile, summary, resources, createProgressTracker } = require('./qq-extreme-scroll.cjs');
+const { runInNewContext } = require('node:vm');
+const { profile, summary, resources, createProgressTracker, conversationTarget, bind } = require('./qq-extreme-scroll.cjs');
+
+test('A detached run only accepts one visible QQ chat and ignores pooled windows', () => {
+  const page = 'app://./renderer/index.html';
+  const main = { id: 1, visible: true, url: page + '#/main/message?view=1' };
+  const chat = { id: 2, visible: true, url: page + '?chatPoolWin=1#/chat?from=pool' };
+  const other = [
+    { ...chat, id: 3, visible: false },
+    { ...chat, id: 4, url: page + '#/chat-history' },
+    { ...chat, id: 5, url: 'https://example.org/renderer/index.html#/chat' },
+    { ...chat, id: 6, url: page + '#/blank?next=#/chat' }
+  ];
+  assert.equal(conversationTarget([main, chat, ...other], false), 1);
+  assert.equal(conversationTarget([main, chat, ...other], true), 2);
+  assert.throws(() => conversationTarget([main, ...other], true), /one visible/);
+  assert.throws(() => conversationTarget([chat, { ...chat, id: 7 }], true), /one visible/);
+  assert.throws(() => conversationTarget([chat], false), /one visible/);
+});
+
+test('A pooled chat changing group must stop input and skip restoration on the new group', () => {
+  let peer = 'private-group', chatType = 2, pending = false;
+  const list = { isConnected: true, querySelectorAll: () => [] };
+  const area = { querySelector: selector => pending && selector.includes('unread') ? {} : null };
+  const root = {
+    clientHeight: 300, scrollTop: 0, isConnected: true, contains: () => true,
+    closest: () => area, querySelector: () => list, addEventListener() {},
+    getBoundingClientRect: () => ({ top: 0, bottom: 300, left: 0, right: 400, width: 400, height: 300 })
+  };
+  const window = { addEventListener() {}, LiuliQQ: { loadedMessageSequence: () => ({
+    entries: [{ id: 'private-message', record: { chatType, peerUid: peer } }]
+  }) } };
+  const document = { querySelector: () => root, querySelectorAll: () => [], hidden: false,
+    hasFocus: () => true, elementFromPoint: () => root, getElementById: () => null };
+  const start = runInNewContext('(' + bind.toString() + ')', {
+    window, document, location: { hash: '#/chat?from=pool' }, localStorage: { getItem: () => null },
+    devicePixelRatio: 1, innerWidth: 800, innerHeight: 500, AbortController,
+    setTimeout() {}, clearTimeout() {}, cancelAnimationFrame() {},
+    getComputedStyle: () => ({ flexDirection: 'column-reverse' })
+  });
+  const open = () => start('test', true, true, false, true, createProgressTracker);
+  chatType = 1;
+  assert.match(open(), /read group/);
+  chatType = 2;
+  pending = true;
+  assert.match(open(), /latest message/);
+  pending = false;
+  const env = open();
+  assert.equal(env.detached, true);
+  assert(!JSON.stringify(env).includes('private-'));
+  const session = window.__liuliExtreme;
+  assert.equal(session.guard(), '');
+  peer = 'another-group';
+  root.scrollTop = -123;
+  assert.match(session.guard(), /conversation changed/);
+  session.close();
+  assert.equal(root.scrollTop, -123);
+  assert.equal(window.__liuliExtreme, undefined);
+});
 
 const environment = { viewport: [1080, 738] };
 const sequence = (length, f) => Array.from({length}, (_, i) => f(i));

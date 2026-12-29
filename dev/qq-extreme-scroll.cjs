@@ -87,26 +87,50 @@ function createProgressTracker() {
   return {advance, changes, wheel, flush};
 }
 
-function bind(token, visibleOnly, latest, scrollPositions, createProgressTracker) {
+function conversationTarget(targets, detached) {
+  const route = detached ? '#/chat' : '#/main/message';
+  const matches = targets.filter(t => {
+    if (!t.visible || !/^app:\/\/\.\/renderer\/index\.html(?:\?|#)/.test(t.url)) return false;
+    return new URL(t.url).hash.split(/[?&]/, 1)[0] === route;
+  });
+  if (matches.length !== 1) throw Error('Expected one visible QQ window on ' + route);
+  return matches[0].id;
+}
+
+function bind(token, visibleOnly, latest, scrollPositions, detached, createProgressTracker) {
   const el = document.querySelector('.chat-msg-area #ml-root');
   const list = el?.querySelector('.ml-list');
-  const selected = () => document.querySelector('.recent-contact .viewport-list__inner .recent-contact-item--selected') ||
+  const entries = () => window.LiuliQQ?.loadedMessageSequence?.(el)?.entries;
+  // Detached windows have no contact list and QQ can reuse the same DOM for
+  // another group. Keep the peer only inside this renderer's closure.
+  function detachedGroup() {
+    if (location.hash.split(/[?&]/, 1)[0] !== '#/chat') return null;
+    const record = entries()?.find(e => e.record?.peerUid || e.record?.peerUin)?.record;
+    return Number(record?.chatType) === 2 ? String(record.peerUid || record.peerUin) : null;
+  }
+  const selected = detached ? () => el : () =>
+    document.querySelector('.recent-contact .viewport-list__inner .recent-contact-item--selected') ||
     document.querySelector('.recent-contact-item--selected');
   const target = selected();
-  const contact = target?.getAttribute('data-contact-id');
   if (!target || !list || !el.clientHeight || document.hidden || (!visibleOnly && !document.hasFocus()) || window.__liuliExtreme)
     return 'Open a visible, focused conversation with loaded history';
+  const identity = () => detached ? detachedGroup() : target.getAttribute('data-contact-id');
+  const contact = identity();
+  if (detached && !contact) return 'Open a detached read group with loaded history';
   const empty = () => ![...document.querySelectorAll('.chat-input-area [contenteditable=true]')].some(e =>
     e.innerText.trim() || e.querySelector('img:not(.ProseMirror-separator),audio,video'));
   if (!empty() || [...document.querySelectorAll('dialog[open],[aria-modal=true],.q-dialog,.q-context-menu')]
     .some(n => n.offsetHeight && getComputedStyle(n).visibility === 'visible')) return 'Unsaved draft or modal';
   const focused = document.hasFocus();
   const top = el.scrollTop;
-  const unread = () => !!target.querySelector('.q-badge-sub,[class*=unread],[class*=badge-num],[class*=badge-dot],[class*=at-me],[class*=draft]');
+  const unread = () => detached
+    ? !!el.closest('.chat-msg-area')?.querySelector('.chat-msg-area__tip [class*=unread],.chat-msg-area__tip [class*=at-me]')
+    : !!target.querySelector('.q-badge-sub,[class*=unread],[class*=badge-num],[class*=badge-dot],[class*=at-me],[class*=draft]');
   const toLatest = () => el.closest('.chat-msg-area')?.querySelector('.chat-msg-area__tip--bottom .downward');
   // Chromium can report 0.6666666865 CSS px at the bottom at 150% DPI.
   // Allow one device pixel of rounding. Still verify the visible rows.
-  if (latest && (Math.abs(top)*devicePixelRatio>1.01 || toLatest() || unread() || window.LiuliQQ?.contactType?.(target)!==2))
+  if (latest && (Math.abs(top)*devicePixelRatio>1.01 || toLatest() || unread() ||
+      (!detached && window.LiuliQQ?.contactType?.(target)!==2)))
     return 'Start at the latest message of a read group for --latest';
   const rect = el.getBoundingClientRect();
   const x = Math.round((rect.left + rect.right) / 2), y = Math.round((rect.top + rect.bottom) / 2);
@@ -123,7 +147,6 @@ function bind(token, visibleOnly, latest, scrollPositions, createProgressTracker
     if (!names.has(node.id)) names.set(node.id,names.size+1);
     return names.get(node.id);
   }
-  const entries = () => window.LiuliQQ?.loadedMessageSequence?.(el)?.entries;
   function position() {
     const rows = list.querySelectorAll('.ml-item');
     // QQ varies the off-screen overscan independently of the visible rows.
@@ -143,7 +166,7 @@ function bind(token, visibleOnly, latest, scrollPositions, createProgressTracker
   let gone = '', takeover = false, frame, data, monitor, longFrames, override, lease, preflight, tracker;
   function valid() {
     return !gone && el.isConnected && list.isConnected && target === selected() &&
-      target.getAttribute('data-contact-id')===contact && !document.hidden && document.hasFocus()===focused;
+      identity()===contact && !document.hidden && document.hasFocus()===focused;
   }
   function restorePolicy() {
     if (policy && override && policy.decision === override) {
@@ -157,8 +180,7 @@ function bind(token, visibleOnly, latest, scrollPositions, createProgressTracker
     longFrames?.disconnect();
     data = tracker = null;
     restorePolicy();
-    if (!takeover && el.isConnected && selected() === target &&
-        target.getAttribute('data-contact-id')===contact) el.scrollTop = top;
+    if (!takeover && el.isConnected && selected() === target && identity()===contact) el.scrollTop = top;
   }
   function close() {
     reset();
@@ -317,7 +339,7 @@ function bind(token, visibleOnly, latest, scrollPositions, createProgressTracker
     data=tracker=null;
     return d;
   }
-  const env={focused,policy:original?.().reason,qq:window.LiuliHost?.info?.versions?.qqnt,theme:window.LiuliHost?.info?.themeVersion,
+  const env={detached,focused,policy:original?.().reason,qq:window.LiuliHost?.info?.versions?.qqnt,theme:window.LiuliHost?.info?.themeVersion,
     width:innerWidth,height:innerHeight,dpr:devicePixelRatio,viewport:[rect.width,rect.height],
     video:video&&[video.videoWidth,video.videoHeight,video.playbackRate],reverse,x,y,initial};
   window.__liuliExtreme={token,guard,prepare,start,end,finish,position,media,close};
@@ -466,9 +488,10 @@ async function main(){
   const pairs=Number(process.argv.find(x=>x.startsWith('--pairs='))?.split('=')[1]??4);
   if(!Number.isInteger(pairs)||pairs<1||pairs>4)throw Error('Use --pairs=1 to --pairs=4');
   const firstPlay=process.argv.includes('--play-first');
-  const names=(await rpc('/targets')).targets.filter(t=>t.visible&&/^app:\/\/\.\/renderer\/index\.html.*#\/main\/message/.test(t.url));
-  if(names.length!==1)throw Error('Expected one visible QQ conversation');
-  const target=names[0].id,token=randomUUID(),slot='window.__liuliExtreme';
+  const detached=process.argv.includes('--detached');
+  if(detached&&!latest)throw Error('Use --detached with --latest in a read group');
+  const target=conversationTarget((await rpc('/targets')).targets,detached);
+  const token=randomUUID(),slot='window.__liuliExtreme';
   const ev=async code=>(await rpc('/eval',{target,code,timeout:9000})).value;
   const call=(name,arg)=>ev(slot+'?.token==='+JSON.stringify(token)+' ? '+slot+'.'+name+'('+JSON.stringify(arg??null)+') : null');
   const report={profile:{...profile,seconds,scrollPositions},at:new Date().toISOString(),runs:[]};
@@ -481,9 +504,9 @@ async function main(){
   process.once('SIGINT',cancel);
   try{
     for(let i=0;i<50&&!stats.rows.length;i++)await sleep(200);
-    if(!visibleOnly&&!(await rpc('/activate',{target})).focused)throw Error('QQ main window did not focus');
+    if(!visibleOnly&&!(await rpc('/activate',{target})).focused)throw Error('QQ conversation did not focus');
     await sleep(650);
-    const args=[token,visibleOnly,latest,scrollPositions].map(v=>JSON.stringify(v));
+    const args=[token,visibleOnly,latest,scrollPositions,detached].map(v=>JSON.stringify(v));
     const environment=await ev('('+bind.toString()+')('+args.join(',')+','+createProgressTracker.toString()+')');
     if(!environment||typeof environment==='string')throw Error(environment||'No bridge');
     report.environment=environment;
@@ -593,5 +616,5 @@ async function main(){
   console.log(out);
   if(report.runs.some(s=>!s.valid&&!s.warmup))process.exitCode=2;
 }
-module.exports={profile,summary,resources,createProgressTracker};
+module.exports={profile,summary,resources,createProgressTracker,conversationTarget,bind};
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});

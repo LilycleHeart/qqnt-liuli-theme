@@ -24,7 +24,7 @@ function helper(name) {
   assert(start >= 0 && end > start, 'Missing production helper: ' + name);
   return source.slice(start, end + 4);
 }
-const helpers = ['elementsWithin', 'isImageOnlyContent', 'isVideoOnlyContent', 'moveSenderIntoBubble', 'groupMessages', 'stickAvatars'].map(helper).join('\n');
+const helpers = ['elementsWithin', 'isImageOnlyContent', 'isVideoOnlyContent', 'moveSenderIntoBubble', 'groupMessages', 'scheduleStick'].map(helper).join('\n');
 const setup = `body{margin:0!important;padding:16px!important;background:#cec3aa!important;font:14px 'Microsoft YaHei UI',sans-serif;--avatar_size_2:32px;--font_size_1:12px;--line_height_1:16px;--font_size_2:14px;--line_height_2:20px;--font_size_main_2:14px;--line_height_main_2:22px;--ll-acrylic:50,44,29;--ll-on-glass:#f2e8dc;--ll-on-glass-2:#dfd0b9;--ll-brand:#eec252;--ll-brand-rgb:238,194,82;--ll-bubble-self:#f0c043;--ll-bubble-self-fg:#3e2e00;--ll-primary-container:#644b12;--ll-on-primary-container:#ffe2a0;--ll-secondary-container:#4b5a42;--ll-on-secondary-container:#e1efd4;--ll-tertiary-container:#715344;--ll-on-tertiary-container:#ffdbca;--ll-surface-high:#4c4b3e;--ll-message-font-size:14px;--ll-name-font-size:12px;--ll-title-font-size:10px;--ll-shadow-rgb:0,0,0}.chat-msg-area{width:720px;max-width:100%}.text-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.message-content{min-width:0}.avatar-native,.message-container__avatar{background:#969b8b;border-radius:50%;width:32px;height:32px}.pic-element{width:90px;height:55px;background:#9c8d70}.q-tag{display:inline-flex;align-items:center}`;
 // This outer-shell rule was separately captured from QQ on 2026-11-14. The
 // older native-layout fixture captures mc rules, but omits its message parent.
@@ -35,18 +35,18 @@ const samples = [
   ['text-2', 'text'], ['text-3', 'text'], ['boundary', 'text', 'other-sender']
 ].map(([id, kind, sender = 'sender']) => ({ id, kind, sender }));
 function shell(baseline) {
-  return `<!doctype html><meta charset="utf-8"><style>${native}\n${nativeShell}\n${combinedCss(baseline)}\n${setup}</style><body window-name="MainWindow" data-liuli-scope="main" data-liuli-chat-style="tim" data-liuli-avatar-position="bottom" data-liuli-tim-sender-position="outside"><div class="chat-msg-area"></div></body>`;
+  return `<!doctype html><meta charset="utf-8"><style>${native}\n${nativeShell}\n${combinedCss(baseline)}\n${setup}</style><body window-name="MainWindow" data-liuli-scope="main" data-liuli-chat-style="tim" data-liuli-avatar-position="bottom" data-liuli-tim-sender-position="outside"><div class="chat-msg-area"><div id="ml-root"><div class="ml-list"></div></div></div></body>`;
 }
 function runtime() {
   return `(()=>{let llModeCfg={chatStyle:'tim',avatarPosition:'bottom',timSenderPosition:'outside'};${helpers}
   window.LiuliQQ={messageRecord:mc=>({msgId:mc.dataset.sample,chatType:2,peerUid:'spacing-test',senderUid:mc.dataset.sender,msgTime:Number(mc.dataset.time)})};
-  window.relayout=cfg=>{Object.assign(llModeCfg,cfg);document.body.dataset.liuliChatStyle=llModeCfg.chatStyle;document.body.dataset.liuliAvatarPosition=llModeCfg.avatarPosition;document.body.dataset.liuliTimSenderPosition=llModeCfg.timSenderPosition;document.body.style.setProperty('--ll-bubble-scale',String(llModeCfg.scale/100));document.body.toggleAttribute('data-liuli-scaled-bubbles',llModeCfg.scale!==100);moveSenderIntoBubble(document);groupMessages();stickAvatars();};})();`;
+  window.relayout=cfg=>{Object.assign(llModeCfg,cfg);document.body.dataset.liuliChatStyle=llModeCfg.chatStyle;document.body.dataset.liuliAvatarPosition=llModeCfg.avatarPosition;document.body.dataset.liuliTimSenderPosition=llModeCfg.timSenderPosition;document.body.style.setProperty('--ll-bubble-scale',String(llModeCfg.scale/100));document.body.toggleAttribute('data-liuli-scaled-bubbles',llModeCfg.scale!==100);moveSenderIntoBubble(document);groupMessages();scheduleStick(true);};})();`;
 }
 async function populate(page) {
   await page.evaluate(({ voiceFixture, samples }) => {
-    const area = document.querySelector('.chat-msg-area');
+    const area = document.querySelector('.chat-msg-area .ml-list');
     samples.forEach(({ id, kind, sender }, index) => {
-      const item = document.createElement('div'); item.className = 'ml-item'; item.dataset.sample = id;
+      const item = document.createElement('div'); item.className = 'ml-item'; item.id = id; item.dataset.sample = id;
       const message = document.createElement('div'); message.className = 'message'; item.append(message);
       let mc;
       if (kind === 'voice') {
@@ -59,7 +59,7 @@ async function populate(page) {
         const messageNative = document.createElement('div'); messageNative.className = 'message-native'; message.append(messageNative);
         mc = document.createElement('div'); mc.className = 'message-container message-container--mix-or-markdown message-container--others';
         const content = kind === 'image' ? '<div class="image pic-element"><img alt="" width="90" height="55"></div>' : '<span class="text-element"><span class="text-normal">Short message</span></span>';
-        mc.innerHTML = '<span class="avatar-span"><div class="avatar-native"></div></span><div class="message-extra-top"></div><div class="message-content__wrapper"><div class="msg-content-container container--others mix-message__container"><div class="message-content mix-message__inner">' + content + '</div></div></div><div class="message-tips"></div>';
+        mc.innerHTML = '<span class="avatar-span"><div class="avatar-native message-container__avatar"></div></span><div class="message-extra-top"></div><div class="message-content__wrapper"><div class="msg-content-container container--others mix-message__container"><div class="message-content mix-message__inner">' + content + '</div></div></div><div class="message-tips"></div>';
         messageNative.append(mc);
       }
       const name = document.createElement('div'); name.className = 'user-name';
@@ -70,6 +70,7 @@ async function populate(page) {
       area.append(item);
     });
   }, { voiceFixture, samples });
+  await page.addScriptTag({ content: read('renderer/avatar-compact.js') });
   await page.addScriptTag({ content: runtime() });
 }
 const measure = () => [...document.querySelectorAll('.ml-item')].map(item => {
@@ -123,7 +124,13 @@ function classicGeometry(values) {
   try {
     for (const chatStyle of ['tim', 'tg', 'classic']) for (const avatarPosition of (chatStyle === 'classic' ? ['bottom'] : ['top', 'bottom'])) for (const timSenderPosition of (chatStyle === 'tim' ? ['inside', 'outside'] : ['inside'])) for (const scale of [80, 100, 120]) {
       const cfg = { chatStyle, avatarPosition, timSenderPosition, scale };
-      for (const page of pages) await page.evaluate(cfg => window.relayout(cfg), cfg);
+      await Promise.all(pages.map(async page => {
+        await page.evaluate(cfg => window.relayout(cfg), cfg);
+        // Compact avatars are measured asynchronously after grouping.
+        const compact = avatarPosition === 'bottom' && chatStyle !== 'classic';
+        await page.waitForFunction(expected => !!document.querySelector('[data-ll-compact-host]') === expected,
+          compact, { timeout: 3000 });
+      }));
       const [values, beforeValues] = await Promise.all(pages.map(page => page.evaluate(measure)));
       const variant = { ...cfg, values }; report.variants.push(variant);
       try {
