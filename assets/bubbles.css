@@ -1272,6 +1272,29 @@ body[data-liuli-limit-bubbles] .chat-msg-area .message-content__wrapper {
   max-width: min(100%, var(--ll-message-max-width)) !important;
   min-width: 0 !important;
 }
+/* 自己发的消息：表态与底部提示对齐到气泡右侧，避免在气泡限宽或语音伸缩列下
+ * 被 QQ 原生 .message-tips { justify-self: start } 拉到最左侧。 */
+body .message-container:is(.message-container--self, .message-container--align-right, [data-liuli-side='self']) > .message-tips {
+  justify-self: end !important;
+  justify-content: flex-end !important;
+}
+body .message-container:is(.message-container--self, .message-container--align-right, [data-liuli-side='self']) .reaction-panel:not(:empty) {
+  margin-left: 0 !important;
+  margin-right: 6px !important;
+  justify-content: flex-end !important;
+}
+/* 限宽时 .message-content__wrapper 的 min(100%, ...) 含百分比，在 CSS Grid 固有列宽阶段
+ * 会把右侧消息的 auto 列撑满整行，导致左侧状态区（status）与底部提示（tips）偏到最左。
+ * 改用 fit-content(--ll-message-max-width) 让内容列紧贴气泡实际宽度，且不溢出窄窗口。 */
+body[data-liuli-limit-bubbles]:not([data-liuli-chat-style='classic']) .chat-msg-area .message-container:is(.message-container--self, .message-container--align-right, [data-liuli-side='self']):not(.ptt-message):not(#ll) {
+  grid-template-columns: 0px minmax(46px, 1fr) 8px fit-content(var(--ll-message-max-width, 100%)) 14px 32px !important;
+}
+body[data-liuli-limit-bubbles]:not([data-liuli-chat-style='classic']) .chat-msg-area .message-container:is(.message-container--self, .message-container--align-right, [data-liuli-side='self'])[data-liuli-picker]:not(.ptt-message):not(#ll) {
+  grid-template-columns: 28px minmax(46px, 1fr) 8px fit-content(var(--ll-message-max-width, 100%)) 14px 32px !important;
+}
+body[data-liuli-limit-bubbles][data-liuli-chat-style='classic'] .chat-msg-area .message-container:is(.message-container--self, .message-container--align-right, [data-liuli-side='self']):not(.ptt-message):not(.message-container--readonly):not(#ll) {
+  grid-template-columns: auto 1fr calc(var(--avatar_size_2) + 8px) fit-content(var(--ll-message-max-width, 100%)) 8px var(--avatar_size_2) !important;
+}
 body[data-liuli-limit-bubbles] .chat-msg-area .message-content__wrapper > .msg-content-container,
 body[data-liuli-limit-bubbles] .chat-msg-area .message-content__wrapper > .forward-msg {
   max-width: 100% !important;

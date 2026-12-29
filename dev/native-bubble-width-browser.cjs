@@ -18,6 +18,8 @@ const setup = `
 body{margin:0!important;padding:20px!important;background:#d2c9b3!important;font-family:'Microsoft YaHei UI',sans-serif;--avatar_size_2:32px;--font_size_1:12px;--line_height_1:16px;--font_size_2:14px;--line_height_2:20px;--font_size_main_2:14px;--line_height_main_2:22px;--ll-acrylic:50,44,29;--ll-on-glass:#e9e1d9;--ll-on-glass-2:#d2c8bb;--ll-brand:#f0c043;--ll-brand-rgb:240,192,67;--ll-bubble-self:#f0c043;--ll-bubble-self-fg:#3e2e00;--ll-message-font-size:14px;--ll-shadow-rgb:0,0,0}
 #test-area{width:1000px}.message-content{min-width:0}.avatar-native{width:32px;height:32px;background:#aaa;border-radius:50%}
 .reply-element,.link-info,.ptt-element__bottom-area-text{width:180px}.pic-element img{display:block}
+.reaction-content{align-items:center;display:flex;flex-wrap:wrap;margin-bottom:4px}
+.reaction-item{width:45px;height:24px;display:inline-flex}.more-reaction-item{width:34px;height:24px;display:inline-flex}
 `;
 function markup() {
   const short = ['那 r 神呢', '下班没', '行'];
@@ -45,9 +47,10 @@ function markup() {
     const hasTextAttr = text.includes('class="text-element"') ? ' data-liuli-has-text' : '';
     const content = bubbleClass === null ? text : `<div class="msg-content-container container--${direction} ${bubbleClass}"><div class="${innerClass}"${hasTextAttr}>${text}</div></div>`;
     return `
-    <div class="ml-item"><div class="message-container message-container--mix-or-markdown ${direction === 'self' ? 'message-container--self message-container--align-right' : ''}" data-liuli-g="single" data-liuli-side="${direction}" data-liuli-msg-row${i === 'forward' ? ' data-liuli-forward' : ''}${isSpecial ? '' : ' data-liuli-tim-text'}>
+    <div class="ml-item"><div class="message-container message-container--mix-or-markdown ${i === 'voice' ? 'ptt-message ' : ''}${direction === 'self' ? 'message-container--self message-container--align-right' : ''}" data-liuli-g="single" data-liuli-side="${direction}" data-liuli-msg-row${i === 'forward' ? ' data-liuli-forward' : ''}${isSpecial ? '' : ' data-liuli-tim-text'}>
       <span class="avatar-span"><div class="avatar-native"></div></span>
-      <div class="message-content__wrapper" data-case="${direction}-${i}" data-long="${isLong}" data-special="${isSpecial}">${content}</div><div class="content-status"></div>
+      <div class="message-content__wrapper" data-case="${direction}-${i}" data-long="${isLong}" data-special="${isSpecial}">${content}</div><div class="content-status"><span style="width:16px;height:16px;display:block"></span></div>
+      <div class="message-tips"><div style="display:contents"><div class="reaction-content reaction-panel"><div class="reaction-item">1</div><div class="more-reaction-item">+</div></div></div></div>
     </div></div>`;
   }
   const plain = ['others', 'self'].flatMap(direction => [...short, long].map((text, i) =>
@@ -73,8 +76,12 @@ const measure = () => [...document.querySelectorAll('[data-case]')].map(wrapper 
     const box = element.getBoundingClientRect();
     return [box.width, box.height, ...(element.hasAttribute('data-keep-position') ? [box.left, box.top] : [])];
   });
+  const tips = row.querySelector('.message-tips');
+  const tipsRect = tips?.getBoundingClientRect();
+  const statusRect = row.querySelector('.content-status')?.getBoundingClientRect();
   return { id: wrapper.dataset.case, long: wrapper.dataset.long === 'true', width: rect.width, height: rect.height, padding: style.padding,
-    special: wrapper.dataset.special === 'true', right: rect.right, ranges, fixed,
+    special: wrapper.dataset.special === 'true', left: rect.left, right: rect.right, ranges, fixed,
+    tipsLeft: tipsRect?.left, tipsRight: tipsRect?.right, statusRight: statusRect?.right,
     align: content ? getComputedStyle(content).textAlign : null, innerAlign: inner ? getComputedStyle(inner).textAlign : null,
     lastLineLeft: lastLine?.getBoundingClientRect().left,
     boxSizing: style.boxSizing, fontSize: inner ? getComputedStyle(inner).fontSize : null,
@@ -115,6 +122,12 @@ const measure = () => [...document.querySelectorAll('[data-case]')].map(wrapper 
             assert.equal(before.padding, after.padding, `${mode} ${before.id}: width setting altered padding`);
             assert.equal(before.boxSizing, after.boxSizing, `${mode} ${before.id}: width setting altered the box model`);
             assert.equal(before.fontSize, after.fontSize);
+            if (after.id.startsWith('self-')) {
+              assert(Math.abs(after.tipsRight - after.right) < 1, `${mode} ${after.id}: self reactions drifted from bubble right (${after.tipsRight} vs ${after.right})`);
+              if (after.long) assert(Math.abs(after.statusRight - after.left) < 1, `${mode} ${after.id}: self status drifted from bubble left (${after.statusRight} vs ${after.left})`);
+            } else {
+              assert(Math.abs(after.tipsLeft - after.left) < 1, `${mode} ${after.id}: others reactions drifted from bubble left (${after.tipsLeft} vs ${after.left})`);
+            }
             if (before.special) continue;
             if (!before.long) {
               assert(before.width < 400, 'Short sample unexpectedly reaches the limit');
