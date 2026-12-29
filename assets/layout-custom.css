@@ -281,8 +281,7 @@ body .q-context-menu.aio-right-click-menu.liuli-menu-sorted > .q-context-menu-se
     scrollbar-width: thin;
     min-height: 0 !important;
   }
-  /* Flatten only the native grouping boxes. QQ still owns the original buttons,
-   * including the two different More menus, live unread badges and tooltips. */
+  /* Keep the native buttons, both More entries and their live unread badges. */
   [data-liuli-nav-grid] :is(.sidebar__upper, .sidebar__lower, .sidebar__nav, .sidebar__menu, .func-menu__item_wrap) {
     display: contents !important;
   }

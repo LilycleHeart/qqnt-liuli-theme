@@ -34,7 +34,7 @@ body,html{margin:0;overflow:hidden;font:14px sans-serif;--ll-acrylic:158,178,234
 .sidebar-context-menu {position:fixed;box-sizing:border-box;width:112px;height:101px;z-index:100}
 `;
 const top = ['消息 34条未读', '联系人', '空间', '频道', '更多'];
-const bottom = ['收藏', '文件', '邮箱', '更多'];
+const bottom = ['收藏', '我的手机', '邮箱', '更多'];
 const icon = '<svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="currentColor"/></svg>';
 const sidebar = `<aside class="sidebar container-sidebar"><nav class="sidebar-nav">
   <div class="sidebar-wrapper" role="toolbar">
@@ -68,7 +68,12 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     await main.evaluate(() => {
       window.savedNodes = [...document.querySelectorAll('[data-id]')];
       window.clicks = [];
-      for (const node of savedNodes) node.addEventListener('click', e => clicks.push([node.dataset.id, e.isTrusted]));
+      window.hovered = [];
+      for (const node of savedNodes) {
+        node.addEventListener('click', e => clicks.push([node.dataset.id, e.isTrusted]));
+        for (const type of ['mouseenter', 'mouseover', 'mousemove', 'pointerenter', 'pointerover', 'pointermove'])
+          node.addEventListener(type, () => hovered.push([node.dataset.id, type]));
+      }
       LiuliLayout.installLayout();
     });
     const container = main.locator('.container-content');
@@ -104,6 +109,8 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
       assert.equal(new Set(points.map(p => Math.round(p[0]))).size, count);
     };
     await check(5);
+    assert.equal(await toggle.getAttribute('title'), null, 'the expander must not show a native tooltip');
+    assert.equal(await toggle.getAttribute('aria-label'), '展开导航');
     // QQ mounts this popup under body and only removes it on animationend.
     // A CSS-only visual hide would leave an invisible click target behind.
     await main.evaluate(() => {
@@ -115,7 +122,7 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
         cancel();
         closing = setTimeout(() => popup?.classList.replace('sidebar-more-menu-zoomIn-win', 'sidebar-more-menu-zoomOut'), 100);
       };
-      trigger.addEventListener('mouseenter', () => {
+      const show = () => {
         cancel();
         if (popup) {
           popup.classList.replace('sidebar-more-menu-zoomOut', 'sidebar-more-menu-zoomIn-win');
@@ -134,13 +141,17 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
           popup = null;
         });
         document.body.append(popup);
-      });
+      };
+      trigger.addEventListener('mouseenter', show);
+      trigger.addEventListener('click', show);
       trigger.addEventListener('mouseleave', close);
     });
     const trigger = main.locator('.nav-item-more');
     const popup = main.locator('body > .sidebar-context-menu');
-    const hoverMenu = async () => {
+    const clickMenu = async () => {
       await trigger.hover();
+      assert.equal(await popup.count(), 0, 'Hovering More must not open a popup');
+      await trigger.click();
       await popup.waitFor();
       const r = await trigger.boundingBox(), m = await popup.boundingBox();
       assert(Math.abs(r.y - m.y - m.height - 4) < 1, 'Native menu must clear the bottom dock by 4px');
@@ -152,20 +163,20 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
       await popup.waitFor({ state:'detached' });
       assert.equal(await main.evaluate(() => exits.length), count);
     };
-    await hoverMenu();
+    await clickMenu();
     await main.mouse.move(180, 320);
     await closed(1);
-    await hoverMenu();
+    await clickMenu();
     await popup.hover();
     await main.waitForTimeout(300);
     assert(await popup.isVisible(), 'Moving from trigger into menu must keep it open');
     await main.mouse.move(150, 305);
     await closed(2);
-    await hoverMenu();
+    await clickMenu();
     await main.locator('[data-id="3"]').hover();
     await closed(3);
     await main.emulateMedia({ reducedMotion:'reduce' });
-    await hoverMenu();
+    await clickMenu();
     await main.mouse.move(60, 320);
     await closed(4);
     assert(await main.evaluate(() => exits[3] < .001), 'Reduced motion must still fire the exit callback');
@@ -187,8 +198,12 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     assert.equal(await main.locator('[data-id="5"]').isVisible(), false);
     await toggle.click();
     await check(5, true);
+    for (const id of ['5', '6', '7', '8']) await main.locator('[data-id="' + id + '"] svg').hover();
+    assert.deepEqual(await main.evaluate(() => hovered), [], 'fixed and expanded buttons must not trigger QQ hover handlers');
+    await main.locator('[data-id="6"]').click();
     await main.locator('[data-id="5"]').click();
-    assert.deepEqual(await main.evaluate(() => clicks), [['0', true], ['5', true]]);
+    assert.deepEqual(await main.evaluate(() => clicks),
+      ['4', '4', '4', '4', '0', '6', '5'].map(id => [id, true]), 'native clicks are delivered exactly once');
     if (output) {
       fs.mkdirSync(output, { recursive: true });
       await main.screenshot({ path: path.join(output, 'classic-bottom-nav.png') });
@@ -223,7 +238,7 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     await main.setViewportSize({ width: 205, height: 480 });
     await check(3);
     await toggle.click();
-    await hoverMenu();
+    await clickMenu();
     await main.mouse.move(120, 235);
     await closed(5);
     await toggle.click();
@@ -235,6 +250,11 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     assert.equal(await container.getAttribute('data-liuli-bottom-nav'), null);
     assert.equal(await main.locator('body[data-liuli-classic-dock]').count(), 0);
     assert.equal(await main.locator('[data-liuli-nav-slot]').count(), 0);
+    // At this width the wide sidebar can be off-screen. Verify teardown on
+    // the original node separately from the real hit tests in dock mode.
+    await main.locator('[data-id="0"]').dispatchEvent('mouseenter', { bubbles: false, buttons: 0 });
+    assert(await main.evaluate(() => hovered.some(([id, type]) => id === '0' && type === 'mouseenter')),
+      'native hover listeners must work again outside the bottom dock');
     await shell.evaluate(n => n.className = 'global-container container--narrow');
     await check(3);
     assert.equal(await main.evaluate(() => [...document.querySelectorAll('[data-id]')].every((node, i) => node === savedNodes[i])), true);

@@ -313,8 +313,7 @@
       toolbar.style.setProperty('--liuli-nav-rows', rows);
     if (toggle.getAttribute('aria-expanded') !== String(expanded)) {
       toggle.setAttribute('aria-expanded', String(expanded));
-      toggle.title = expanded ? '收起导航' : '展开导航';
-      toggle.setAttribute('aria-label', toggle.title);
+      toggle.setAttribute('aria-label', expanded ? '收起导航' : '展开导航');
     }
   }
   function onDockKey(event) {
@@ -349,6 +348,17 @@
       next = current + cols < split ? current + cols : split + current % cols;
     if (visible[next]) navTarget(visible[next]).focus();
   }
+  function bindDockClicks(toolbar, signal) {
+    // QQ binds hover cards and tooltips to different descendants of each
+    // shortcut. Stop their triggers before they reach the native handlers.
+    // Keep clicks, context menus, drag gestures and keyboard input native.
+    const onHover = event => {
+      if (!event.buttons && event.target.closest?.('[data-liuli-nav-slot], .liuli-nav-expand'))
+        event.stopPropagation();
+    };
+    for (const type of ['mouseenter', 'mouseover', 'mousemove', 'pointerenter', 'pointerover', 'pointermove'])
+      toolbar.addEventListener(type, onHover, { capture: true, passive: true, signal });
+  }
   function mountDock(content, toolbar) {
     // The native navigation overflow menu is a direct child of body, outside
     // the grid. Give its CSS a cheap scope without watching the message tree.
@@ -365,6 +375,7 @@
     const changes = new MutationObserver(() => applyNav());
     changes.observe(toolbar, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'hidden'] });
     dock = { content, toolbar, toggle, events, resize, changes, items: [] };
+    bindDockClicks(toolbar, events.signal);
     toggle.addEventListener('click', () => {
       setDockOpen(content.dataset.liuliBottomNav !== 'expanded');
       if (content.dataset.liuliBottomNav === 'expanded') toolbar.scrollTop = toolbar.scrollHeight;
