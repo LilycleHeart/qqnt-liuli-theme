@@ -120,10 +120,10 @@
     const root = panel.ownerDocument.createElement('div');
     root.className = 'liuli-mini-wall';
     root.innerHTML =
-      '<label class="liuli-mini-toggle">跟随聊天壁纸<input type="checkbox" role="switch"></label>' +
       '<label class="liuli-mini-blur"><span>壁纸模糊度</span><span class="mini-fishing-slider">' +
       '<input type="range" min="0" max="24" step="1" aria-label="壁纸模糊度">' +
-      '<output aria-hidden="true"></output></span></label>';
+      '<output aria-hidden="true"></output></span></label>' +
+      '<label class="liuli-mini-toggle">跟随聊天壁纸<input type="checkbox" role="switch"></label>';
     const toggle = root.querySelector('[type=checkbox]');
     const input = root.querySelector('[type=range]');
     const value = root.querySelector('output');

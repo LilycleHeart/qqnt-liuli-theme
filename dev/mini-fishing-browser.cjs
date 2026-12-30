@@ -216,14 +216,17 @@ async function checkPanel(page, settings, toggle) {
   await sw.waitFor();
   assert(await sw.isChecked() && await input.isEnabled());
   assert.equal(await input.inputValue(), '8');
-  assert.deepEqual(await popup.evaluate(() => {
+  const checkOrder = async () => assert.deepEqual(await popup.evaluate(() => {
     const r = document.querySelector('section').getBoundingClientRect();
     const rails = [...document.querySelectorAll('.mini-fishing-slider__rail')].map(n => {
       const b = n.getBoundingClientRect();
       return [b.left, b.width, b.y + b.height / 2];
     });
-    return [r.width, r.height, ...rails];
-  }), [240,160,[160,134,57],[160,134,93],[160,134,165]]);
+    const toggle = document.querySelector('.liuli-mini-toggle input').getBoundingClientRect();
+    const order = [...document.querySelectorAll('.liuli-mini-wall input')].map(n => n.type);
+    return [r.width, r.height, ...rails, toggle.y + toggle.height / 2, order];
+  }), [240,160,[160,134,57],[160,134,93],[160,134,129],165,['range','checkbox']]);
+  await checkOrder();
   for (const name of ['内容透明度','背景透明度']) await popup.getByRole('slider', { name }).click();
   assert.equal(await popup.evaluate(() => window.nativeClicks), 2);
   const settingsValue = () => settings.locator('[data-liuli-setting=miniWindowWallpaper] [aria-pressed=true]').textContent();
@@ -231,6 +234,7 @@ async function checkPanel(page, settings, toggle) {
   await settings.waitForFunction(() => !window.__liuliSettingsCache.miniWindowWallpaper);
   assert.equal(await settingsValue(), '关闭');
   assert(await input.isDisabled());
+  await checkOrder();
   assert.equal(await deviation(page), 0);
   await toggle(true);
   assert(await sw.isChecked() && await input.isEnabled());
@@ -270,6 +274,7 @@ async function checkPanel(page, settings, toggle) {
   await input.waitFor();
   assert.equal(await input.inputValue(), '12');
   assert.equal(await popup.locator('.liuli-mini-wall').count(), 1);
+  await checkOrder();
   await popup.close();
   const again = await openPanel(page);
   assert.equal(await again.getByRole('slider', {name:'壁纸模糊度'}).inputValue(), '12');
