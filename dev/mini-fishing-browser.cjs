@@ -163,12 +163,14 @@ async function checkForeground(page, empty) {
 // QQ opens a same-origin empty document and mounts the two native rows later.
 // Only the opener runs the plugin. Recreate its stylesheet copy and rail geometry.
 async function openPanel(page, name = 'MiniFishingOverlayWindow/default') {
-  // Branded Chrome may take several seconds to create a fresh headless
-  // window. Keep the short timeout for the actual controls once it opens.
-  const popupEvent = page.waitForEvent('popup', { timeout: 15000 });
+  // Playwright can report close before the opener drops the named window.
+  // Opening it in that gap reuses a dying WindowProxy and emits no popup.
+  await page.waitForFunction(() => !window.fixturePopup || window.fixturePopup.closed);
+  const popupEvent = page.waitForEvent('popup');
   const create = page.evaluate(name => {
     const w = window.open('about:blank', name, 'width=320,height=480');
     if (!w || w.closed) throw new Error('Popup creation failed');
+    window.fixturePopup = w;
     const doc = w.document;
     const style = doc.createElement('style');
     style.textContent = `
