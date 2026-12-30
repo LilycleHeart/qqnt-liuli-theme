@@ -10,7 +10,7 @@
     barPinned: 1,
     inputLayout: 'float',
     navHidden: [],
-    classicNavBottom: false,
+    classicNavBottom: true,
     classicNavOrder: [],
     classicNavHidden: null,
     classicNavFolded: [],
@@ -95,7 +95,7 @@
     try {
       const cfg = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(KEY) || '{}'));
       cfg.navHidden = navKeys(cfg.navHidden);
-      cfg.classicNavBottom = cfg.classicNavBottom === true;
+      if (typeof cfg.classicNavBottom !== 'boolean') cfg.classicNavBottom = DEFAULTS.classicNavBottom;
       cfg.classicNavOrder = navKeys(cfg.classicNavOrder);
       // Older builds used the sidebar's hidden list in both modes. Start
       // with the same selection, then keep dock changes local to this layout.
@@ -1021,13 +1021,13 @@
     });
     section('classic-dock', '经典底栏');
     const navOptions = el('div', 'liuli-nav-options');
-    seg(host, '经典模式导航栏', [['native', '左侧（原版）'], ['bottom', '底部']],
+    seg(host, '经典模式导航栏', [['bottom', '底部'], ['native', '左侧（原版）']],
       cfg.classicNavBottom ? 'bottom' : 'native', value => {
         cfg.classicNavBottom = value === 'bottom';
         save();
         editors.get(navOptions)();
       });
-    host.appendChild(el('div', 'liuli-field__hint', '选择「底部」后，可在这里或右键经典底栏自定义按钮。仅影响 QQ 经典模式。'));
+    host.appendChild(el('div', 'liuli-field__hint', 'QQ 经典模式默认使用底栏。右键底栏即可自定义按钮，效率模式不受影响。'));
     host.appendChild(navOptions);
     bindDockEditor(navOptions, next => Object.assign(cfg, next));
     function rebuild() {

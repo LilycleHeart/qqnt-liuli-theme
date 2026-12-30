@@ -65,6 +65,8 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     await main.addScriptTag({ content: compiler + '\nwindow.compile = compileActiveThemeCss;' });
     await main.addStyleTag({ content: await main.evaluate(source => window.compile(source), css) });
     await main.addScriptTag({ content: layout });
+    const original = await main.locator('.container-sidebar').boundingBox();
+    assert.equal(original.width, 48);
     await main.evaluate(() => {
       window.savedNodes = [...document.querySelectorAll('[data-id]')];
       window.clicks = [];
@@ -92,9 +94,9 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     const fixed = main.locator('[data-liuli-nav-slot="fixed"]');
     const toggle = main.locator('.liuli-nav-expand');
     const side = main.locator('.container-sidebar'), view = main.locator('.container-content-view');
-    const original = await side.boundingBox();
-    assert.equal(original.width, 48);
-    assert.equal(await toggle.count(), 0);
+    assert.equal(await toggle.count(), 1, 'classic mode must boot into the dock without a settings click');
+    assert.equal(await container.getAttribute('data-liuli-bottom-nav'), 'compact');
+    assert.equal(await fixed.count(), 5);
     assert.equal(await main.evaluate(() => localStorage.getItem('liuli-layout')), null);
     await settings.setViewportSize({ width: 800, height: 1300 });
     await settings.setContent('<!doctype html><body data-liuli-scope="setting"><div id="settings"></div></body>');
@@ -102,7 +104,8 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     await settings.addScriptTag({ content: layout });
     await settings.evaluate(() => { LiuliLayout.installLayout(); LiuliLayout.buildLayoutControls(document.querySelector('#settings')); });
     const nav = settings.locator('.liuli-mode-row').filter({ hasText: '经典模式导航栏' });
-    await nav.getByText('底部', { exact: true }).click();
+    assert.equal(await nav.getByText('底部', { exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await settings.evaluate(() => localStorage.getItem('liuli-layout')), null);
     // Keep the window being exercised visible. Branded browsers throttle
     // animation frames in the other tab, including pointer stability checks.
     await main.bringToFront();
@@ -350,9 +353,13 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     await check(5);
     await nav.getByText('左侧（原版）').click();
     await toggle.waitFor({ state: 'detached' });
+    assert.equal(await main.evaluate(() => LiuliLayout.loadLayout().classicNavBottom), false);
     assert.deepEqual(await side.boundingBox(), original);
     assert.equal(await main.locator('[data-liuli-nav-slot],[data-liuli-nav-grid],[data-liuli-bottom-nav],[data-liuli-classic-dock]').count(), 0);
     assert.equal(await main.evaluate(() => JSON.parse(localStorage.getItem('liuli-layout-seen')).nav.length), 35);
+    await nav.getByText('底部', { exact: true }).click();
+    await toggle.waitFor();
+    await check(5);
     assert.deepEqual(errors, []);
     console.log('PASS classic bottom navigation, hit testing, native nodes, keyboard, settings, narrow width, shell/route changes and reset');
   } finally { await browser.close(); }

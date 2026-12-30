@@ -37,7 +37,13 @@ const names = async (page, kind) => page.locator(`.liuli-lo-list[data-icon-kind=
     await settings.addStyleTag({ content: css });
     await settings.addScriptTag({ content: source });
     await settings.evaluate(() => LiuliLayout.buildLayoutControls(document.querySelector('#settings')));
-    await settings.waitForFunction(() => document.querySelectorAll('.liuli-lo-icon.has-icon').length === 11);
+    const checkIcons = async () => {
+      // The three navigation icons are available both in the original
+      // sidebar controls and in the default classic dock editor.
+      assert.equal(await settings.locator('#settings > .liuli-lo-list .liuli-lo-icon.has-icon').count(), 11);
+      assert.equal(await settings.locator('.liuli-nav-options .liuli-lo-icon.has-icon').count(), 3);
+    };
+    await checkIcons();
     assert.equal(await settings.locator('.liuli-lo-list[data-icon-kind="menu"] .liuli-lo-grip').count(), 4);
     assert.equal(await settings.locator('button[title="上移"],button[title="下移"]').count(), 0);
     assert.equal(await settings.locator('.liuli-lo-list[data-icon-kind="menu"] [data-order-key="复读"] .liuli-lo-icon path').count(), 2);
@@ -95,7 +101,7 @@ const names = async (page, kind) => page.locator(`.liuli-lo-list[data-icon-kind=
     await settings.evaluate(() => { document.querySelector('#settings').innerHTML = ''; LiuliLayout.buildLayoutControls(document.querySelector('#settings')); });
     assert.equal(JSON.stringify(await config(settings)), beforeRebuild);
     assert.deepEqual(await names(settings, 'menu'), ['复制', '收藏', '转发', '复读']);
-    assert.equal(await settings.locator('.liuli-lo-icon.has-icon').count(), 11);
+    await checkIcons();
     await settings.screenshot({ path: path.join(output, 'sortable-settings.png'), fullPage: true });
     report.checks.push('Rebuilding settings preserves ordering and cached original icons without writing layout settings.');
     report.dragEvents = await settings.evaluate(() => window.dragEvents);

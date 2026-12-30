@@ -7,7 +7,9 @@ const { chromium } = require(process.argv[2] || 'playwright');
 const root = path.resolve(__dirname, '..');
 const output = process.argv[4];
 const key = 'liuli-layout';
-const initial = { classicNavBottom:true, classicNavCount:6, navHidden:['上:空间'], barOrder:['图片'], custom:'keep' };
+// Existing layout without a navigation preference should get the default
+// without overwriting counts, hidden items or unrelated settings.
+const initial = { classicNavCount:6, navHidden:['上:空间'], barOrder:['图片'], custom:'keep' };
 const menu = `<!DOCTYPE html><meta charset="utf-8"><style>
   html,body,#app{margin:0;height:100%;font:14px 'Microsoft YaHei UI',sans-serif}
   .global-container{display:flex;flex-direction:column;height:100vh;overflow:hidden}
@@ -210,6 +212,19 @@ async function run() {
     assert.equal(restored.custom,'keep');
     assert.deepEqual(restored.navHidden,initial.navHidden);
     assert.deepEqual(restored.barOrder,initial.barOrder);
+    await action(panel,'完成').click();
+    await prefs.bringToFront();
+    const position=prefs.getByRole('group',{name:'经典模式导航栏',exact:true});
+    await action(position,'左侧（原版）').click();
+    await page.locator('[data-liuli-nav-grid]').waitFor({state:'detached'});
+    await page.reload();
+    await page.evaluate(mountNative);
+    await boot(page);
+    assert.equal(await page.locator('[data-liuli-nav-grid]').count(),0,'explicit left position survives restart');
+    assert.equal((await cfg()).classicNavBottom,false);
+    await action(position,'底部').click();
+    await page.locator('[data-liuli-nav-grid]').waitFor();
+    assert.equal((await cfg()).classicNavBottom,true);
     assert.deepEqual(errors,[]);
     console.log('PASS settings search, two-way sync, mode isolation, native toolbar restoration and reset');
   } finally {await browser.close()}
