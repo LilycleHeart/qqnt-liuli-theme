@@ -65,7 +65,9 @@ async function run(browser, dir) {
       if (sourceKind === 'empty') throw new Error('no-playlist');
       if (sourceKind === 'hold') await new Promise(resolve => { resume = resolve; });
       const video = ['movie', 'bad'].includes(sourceKind);
-      return {id:sourceKind, type:video ? 'video' : sourceKind === 'scene' ? 'preview' : 'image',
+      const project = sourceKind === 'scene' ?
+        {id:'a'.repeat(64),projectKey:'b'.repeat(64),title:'Example',kind:'scene'} : {id:sourceKind};
+      return {...project, type:video ? 'video' : sourceKind === 'scene' ? 'preview' : 'image',
         file:path.join(dir, ({movie:'movie.webm', bad:'bad.mp4', scene:'red.png'})[sourceKind] || 'blue.png'),
         preview:video ? path.join(dir, 'green.png') : '', count:options.mode === 'current' ? 1 : 3};
     }
@@ -113,6 +115,8 @@ async function run(browser, dir) {
   const detect = block.getByRole('button', {name:'检测小红车'});
   const action = block.locator('.liuli-btn--primary');
   const screen = block.getByRole('radiogroup', {name:'小红车显示器'});
+  const rendering = block.getByRole('radiogroup', {name:'网页与场景动态渲染'});
+  const renderMode = name => rendering.getByRole('radio',{name,exact:true});
   const sourceMenu = block.getByRole('radiogroup', {name:'小红车壁纸来源'});
   const choice = name => sourceMenu.getByRole('radio', {name,exact:true});
   const interval = block.getByRole('spinbutton');
@@ -126,6 +130,7 @@ async function run(browser, dir) {
     localStorage.setItem(key, JSON.stringify(cfg));
   }, prefs);
   assert.equal(requests.length, 0, 'No scan or transfer before opting in');
+  assert.equal(await renderMode('静态预览').getAttribute('aria-checked'), 'true');
   assert(await current.getByText('尚未设置壁纸').isVisible());
   assert(!(await settings.locator('.liuli-remote-wp').evaluate(el => el.open)));
   await detect.click();
@@ -145,9 +150,14 @@ async function run(browser, dir) {
   for (const width of [320,390,465,510,560,640,840,1024]) {
     await settings.setViewportSize({width, height:860});
     const overflow = await pane.evaluate(root => [root,...root.querySelectorAll(
-      '.liuli-wall-card,.liuli-we-modes,.liuli-we-modes button,.liuli-wall-heading,.liuli-wall-row,.liuli-wall-footer,.liuli-wall-controls'
+      '.liuli-wall-card,.liuli-we-modes,.liuli-we-modes button,.liuli-we-render,.liuli-we-render button,.liuli-wall-heading,.liuli-wall-row,.liuli-wall-footer,.liuli-wall-controls'
     )].filter(node => node.scrollWidth > node.clientWidth+1).map(node => node.className));
     assert.deepEqual(overflow, [], 'Wallpaper controls overflow at ' + width + ': ' + overflow.join(','));
+    const note = await block.locator('.liuli-we-render-note').evaluate(el => ({
+      width:el.clientWidth, row:el.parentElement.clientWidth,
+      lines:el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)
+    }));
+    assert(note.width >= note.row - 2 && note.lines < 2.2, 'Rendering help must span the card at ' + width);
     if (process.argv[4]) {
       await fs.mkdir(process.argv[4], {recursive:true});
       await block.screenshot({path:path.join(process.argv[4], 'engine-' + width + '.png'),animations:'disabled'});
@@ -159,10 +169,24 @@ async function run(browser, dir) {
   await status('官方接口');
   const scene = await read(settings, wallpaper);
   assert.equal(scene.fit,'contain');
+  assert.equal(scene.weVersion,'a'.repeat(64));
+  assert.equal(scene.weKind,'scene');
+  assert.equal(scene.mediaKey,'we:'+'b'.repeat(64));
   assert(scene.name.includes('预览图'));
   await main.waitForFunction(src => document.getElementById('liuli-wallpaper-style').textContent.includes(src), scene.src);
   assert(!JSON.stringify(requests).includes(dir));
   assert(!JSON.stringify(await read(settings,prefs)).includes(dir));
+  assert(!requests.some(r => r.action === 'live-open'));
+  await renderMode('静态预览').press('ArrowRight');
+  assert.equal(await renderMode('自动选择').getAttribute('aria-checked'), 'true');
+  await block.getByText(/已恢复预览图/).waitFor();
+  assert(requests.some(r => r.action === 'live-open' && r.hash === '#/main/message'));
+  assert(!requests.some(r => r.action === 'live-open' && r.hash.startsWith('#/setting')));
+  assert.equal((await read(settings,wallpaper)).src,scene.src);
+  await renderMode('原生动态').click();
+  await main.waitForFunction(() => window.LiuliWeLive.mode() === 'native');
+  await renderMode('静态预览').click();
+  await main.waitForFunction(() => window.LiuliWeLive.mode() === 'preview');
   console.log('PASS opt-in detection, multiple displays, scene preview, fit and cross-window apply');
   sourceKind = 'movie';
   await screen.getByRole('radio',{name:'显示器 2'}).click();
@@ -206,6 +230,7 @@ async function run(browser, dir) {
   assert.equal(choices.length,count+1);
   assert.equal(choices.at(-1).previous,'blue');
   assert.equal(choices.at(-1).mode,'playlist');
+  assert.equal((await read(settings,wallpaper)).weVersion,undefined,'Random draws must not start projects');
   await choice('本地壁纸库').click();
   await status('3 项可选');
   assert.equal(await screen.isVisible(),false);

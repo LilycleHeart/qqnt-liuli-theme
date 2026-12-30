@@ -21,6 +21,7 @@ const SCRIPTS = [
   'renderer/pin-groups.js',
   'renderer/playback-policy.js',
   'renderer/playback.js',
+  'renderer/we-live.js',
   'renderer/video-wallpaper.js',
   'renderer/wallpaper-store.js',
   'renderer/wallpaper-lists.js',

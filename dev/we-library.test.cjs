@@ -73,6 +73,34 @@ test('current paths for packaged scenes, Web and nested video assets stay inside
   assert.equal((await select('library')).count, 2, 'Built-in default projects must not enter the random library');
 });
 
+test('native resolution binds an exact key to a fresh explicit scene or web manifest', async t => {
+  const { info, workshop, project } = await fixture(t);
+  for (const kind of ['scene', 'web']) {
+    const file = kind === 'web' ? 'page/index.html' : 'scene.json';
+    const entry = kind === 'web' ? file : 'scene.pkg';
+    const manifest = {type:kind, file, preview:'still.png'};
+    const folder = await project(workshop, kind, manifest, { [entry]:'opaque', 'still.png':png });
+    info.current = path.join(folder, 'project.json');
+    const preview = await selectWallpaper(info, {includeMetadata:true});
+    const exact = {mode:'library', projectKey:preview.projectKey, refresh:true};
+    assert.equal(preview.native, undefined);
+    assert.equal((await selectWallpaper(info, exact)).native, undefined);
+    assert.equal((await selectWallpaper(info, {mode:'library', live:true})).native, undefined);
+    const live = () => selectWallpaper(info, {...exact,live:true});
+    const chosen = await live();
+    assert.equal(chosen.id, preview.id);
+    assert.equal(chosen.native.project, info.current);
+    assert.match(chosen.native.manifestHash, /^[a-f0-9]{64}$/);
+    await fs.writeFile(path.join(folder,entry),'new entry, unchanged preview');
+    const updated = await live();
+    assert.notEqual(updated.id, chosen.id);
+    await fs.writeFile(info.current, JSON.stringify({...manifest,title:'updated'}));
+    assert.notEqual((await live()).id, updated.id);
+    await fs.writeFile(info.current, JSON.stringify({...manifest,type:'application'}));
+    await assert.rejects(live(), /no-project|no-library/);
+  }
+});
+
 test('playlists deduplicate projects and never repeat when another valid project is available', async t => {
   const { info, workshop, project, select } = await fixture(t);
   const first = await project(workshop, '1', {type:'video',file:'clip.webm'}, {'clip.webm':webm});

@@ -84,7 +84,7 @@ function createMethods(state) {
       if (!eligible(url) || !/^#\/(?:main|setting)(?:[/?]|$)/i.test(new URL(url).hash))
         return { error: 'invalid' };
       const handle = (globalThis.__liuliWallpaperEngine ??= require('./wallpaper-engine.cjs')());
-      return handle(wc, args);
+      return handle(wc, args, state.window);
     },
     remoteWallpaper: args => {
       const url = stateUrl(state);

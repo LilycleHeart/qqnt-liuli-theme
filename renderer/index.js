@@ -5564,6 +5564,7 @@
     }
   }
   let llWpRefresh = null;
+  window.addEventListener('liuli-we-status', () => llWpRefresh?.(true));
   function refreshWallpaperPreview() {
     if (llWpRefresh) llWpRefresh();
   }
@@ -5599,13 +5600,14 @@
   function discardImportedVideo(id) {
     window.LiuliVideoWallpaper?.remove(id).catch(() => {});
   }
-  function applyImportedWallpaper(image, name, mediaKey = '') {
+  function applyImportedWallpaper(image, name, mediaKey = '', nativeProject = null) {
     const previous = loadWallpaperState();
     const custom = mediaKey && window.LiuliWallpaperLists?.read().custom[mediaKey];
     rememberImage(image.dataUrl, { ratio: image.ratio });
     const saved = llApplyWallpaper({
       ...custom, src: image.dataUrl, area: image.videoId ? null : custom?.area || null,
       fit: custom?.fit || previous.fit || 'cover', mediaKey,
+      ...(nativeProject && { weKind:nativeProject.kind, weVersion:nativeProject.selected }),
       kind: image.videoId ? 'video' : 'image', videoId: image.videoId || null, name:custom?.title || name
     }, true);
     if (saved.ok && previous.videoId && previous.videoId !== image.videoId) discardImportedVideo(previous.videoId);
@@ -5634,17 +5636,18 @@
         return image;
       } finally { URL.revokeObjectURL(url); }
     },
-    apply(image, type, meta) {
+    apply(image, type, meta, allowLive) {
       const title = meta.title || 'Wallpaper Engine';
+      const native = allowLive && type === 'preview' && ['web','scene'].includes(meta.kind);
       return applyImportedWallpaper(image, type === 'preview' ? title+' · 预览图' : title,
-        meta.projectKey ? 'we:'+meta.projectKey : '');
+        meta.projectKey ? 'we:'+meta.projectKey : '', native ? meta : null);
     }
   });
   const rotation = window.LiuliWallpaperRotation?.create({
     revision:llWallpaperRev,
     beforeChoose() { engineWallpaper?.pause();remoteWallpaper?.pause(); },
-    async apply(key, valid) {
-      if (key.startsWith('we:')) return engineWallpaper.pick(key.slice(3), valid);
+    async apply(key, valid, explicit) {
+      if (key.startsWith('we:')) return engineWallpaper.pick(key.slice(3), valid, explicit);
       const item = await window.LiuliWallpaperStore.get(key.slice(6));
       if (!item || !valid()) return false;
       let media, saved = false;
@@ -6055,17 +6058,21 @@
     function render() {
       const st = loadWallpaperState();
       const fit = st.fit || 'cover';
+      const live = window.LiuliWeLive?.source(st);
+      const dynamic = live && window.LiuliWeLive.status() === 'playing';
       if (!st.src) expanded = false;
-      if (selectMode && (editingSource !== st.src || fit !== 'cover' || st.kind === 'video')) {
+      if (selectMode && (editingSource !== st.src || fit !== 'cover' || st.kind === 'video' || live)) {
         selectMode = false;
         editingSource = selBox = drag = null;
       }
       block.classList.toggle('is-empty', !st.src);
       block.classList.toggle('is-editing', selectMode);
       block.classList.toggle('is-expanded', expanded || selectMode);
-      eyebrow.innerHTML = ui.icon(st.kind === 'video' ? 'video' : 'wallpaper', 15);
-      eyebrow.append('当前壁纸' + (st.kind === 'video' ? ' · 视频' : ''));
+      eyebrow.innerHTML = ui.icon(dynamic ? 'layers' : st.kind === 'video' ? 'video' : 'wallpaper', 15);
+      const type = dynamic ? (st.weKind === 'web' ? '网页' : '场景') : st.kind === 'video' ? '视频' : '';
+      eyebrow.append('当前壁纸' + (type ? ' · ' + type : ''));
       fileName.textContent = st.src ? st.name || '自定义壁纸' : '尚未设置壁纸';
+      if (dynamic) fileName.textContent = fileName.textContent.replace(/ · 预览图$/, '');
       fileName.title = fileName.textContent;
       subtitle.textContent = st.src ? '' : '拖入图片或视频，或从小红车同步。';
       subtitle.hidden = !!st.src;
@@ -6124,8 +6131,9 @@
       } else {
         const edit = llBtn('', 'ghost');
         ui.button(edit, 'crop', st.area ? '编辑选区' : '裁剪壁纸', true);
-        edit.disabled = st.kind === 'video' || fit !== 'cover' || !ir;
-        if (edit.disabled) edit.title = st.kind === 'video' ? '视频不支持裁剪' : '填充模式下可裁剪图片';
+        edit.disabled = !!live || st.kind === 'video' || fit !== 'cover' || !ir;
+        if (edit.disabled) edit.title = live ? '切回静态预览后可裁剪预览图' :
+          st.kind === 'video' ? '视频不支持裁剪' : '填充模式下可裁剪图片';
         edit.addEventListener('click', function () {
           const saved =
             st.area && st.area.w > 0.04 && st.area.h > 0.04
@@ -6299,8 +6307,9 @@
       }
     }
     tuning = window.LiuliWallpaperTuning?.mount(block, {read:loadWallpaperState,apply:customizeWallpaper});
-    llWpRefresh = () => {
+    llWpRefresh = (statusOnly = false) => {
       render();
+      if (statusOnly) return;
       library?.syncCurrent();
       tuning?.refresh();
     };

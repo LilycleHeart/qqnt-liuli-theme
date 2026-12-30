@@ -107,7 +107,7 @@ async function media(folder, file, allowed) {
   return null;
 }
 
-async function project(folder, requested, allowPreset = true) {
+async function project(folder, requested, allowPreset = true, live = false) {
   try {
     if (!await directory(folder)) return null;
     const manifest = path.join(folder, 'project.json');
@@ -152,9 +152,13 @@ async function project(folder, requested, allowPreset = true) {
     if (!asset) asset = thumbnail;
     if (!asset) return null;
     const { file, stat: version } = asset;
-    const id = createHash('sha256').update(JSON.stringify([
-      key(file), version.size, version.mtimeMs, version.ctimeMs, thumbnail?.stat.size, thumbnail?.stat.mtimeMs
-    ])).digest('hex');
+    // Scene/web previews can stay byte-identical after the project changes.
+    // Bind native playback to the same manifest and entry selected by the user.
+    const signature = [key(file), version.size, version.mtimeMs, version.ctimeMs,
+      thumbnail?.stat.size, thumbnail?.stat.mtimeMs];
+    const manifestHash = present && createHash('sha256').update(json).digest('hex');
+    if (present) signature.push(manifestHash, present.size, present.mtimeMs, present.ctimeMs);
+    const id = createHash('sha256').update(JSON.stringify(signature)).digest('hex');
     const projectKey = createHash('sha256').update(key(folder)).digest('hex');
     const preview = thumbnail && key(thumbnail.file) !== key(file) ? thumbnail.file : '';
     const poster = thumbnail || (type === 'image' ? asset : null);
@@ -165,7 +169,12 @@ async function project(folder, requested, allowPreset = true) {
       updated: Math.max(0, Math.trunc(Math.max(stat.mtimeMs, version.mtimeMs, present?.mtimeMs || 0))),
       size: present?.size ?? version.size
     };
-    return { id, type, file, preview, details };
+    const item = { id, type, file, preview, details };
+    // Only an exact, revalidated key may expose a manifest to the native
+    // helper. Never pass an inferred, preset or application type to the CLI.
+    if (live && present && typeof meta.type === 'string' && meta.type.toLowerCase() === kind)
+      item.native = { project: manifest, manifestHash };
+    return item;
   } catch { return null; }
 }
 
@@ -297,7 +306,7 @@ async function selectWallpaper(info = {}, options = {}) {
       const items = await library(defaults, options.refresh, check);
       candidate = items.find(entry => entry.item.details.key === projectKey);
     }
-    const item = candidate && await project(candidate.folder, candidate.requested);
+    const item = candidate && await project(candidate.folder, candidate.requested, true, options.live === true);
     if (!item || item.details.key !== projectKey) throw new Error('no-project');
     return selected(item, Math.max(1, count));
   }

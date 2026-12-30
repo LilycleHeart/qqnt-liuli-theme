@@ -104,6 +104,7 @@ module.exports = function createEngine({
   const transfers = new Map();
   const probes = new Map();
   const catalog = createCatalog({ discover, nativeImage, timeout });
+  let live;
 
   function finish(job, reason = 'stale') {
     if (job.reason) return;
@@ -167,9 +168,13 @@ module.exports = function createEngine({
     }
   }
 
-  return async function handle(wc, args) {
+  return async function handle(wc, args, owner) {
     const { action, id, mode, monitor, previous, ticket, projectKey, playlistId } = args || {};
     if (!wc || wc.isDestroyed()) return { error: 'stale' };
+    if (['live-open', 'live-keep', 'live-stop'].includes(action)) {
+      live ??= require('./we-live.cjs').createLive({ discover, select });
+      return live(wc, args, owner);
+    }
     if (action === 'list' || action === 'thumbnail' || action === 'cancel') return catalog(wc, args);
     let job;
     if (action === 'detect' || action === 'open') {

@@ -13,6 +13,8 @@
   const listeners = new AbortController();
   const { signal } = listeners;
   const policy = window.LiuliPlayback;
+  const engine = window.LiuliWeLive;
+  let live = null;
   let watching = false;
   let layer = null;
   let objectUrl = '';
@@ -122,11 +124,14 @@
   }
   function clear() {
     current = null;
+    live = null;
     watch(false);
     unload();
+    engine?.report('idle');
   }
   function unload() {
     cancelDecoderCheck();
+    source?.connection?.stop();
     source = null;
     clearScrollPause();
     if (layer) {
@@ -151,7 +156,7 @@
   function eligible() {
     return !signal.aborted && !pageSuspended && !reduced.matches &&
       document.body.dataset.liuliScope === 'main' && document.body.dataset.liuliSuspended !== '1' &&
-      current?.kind === 'video' && !!current.videoId;
+      ((current?.kind === 'video' && !!current.videoId) || !!live);
   }
   function decision() {
     return policy?.decision() ?? {
@@ -213,7 +218,7 @@
     if (!layer.error && layer.paused) {
       layer.play().catch(() => { /* 自动播放被拒绝时保留首帧，用户操作后重试。 */ });
     }
-    if (layer.error || layer.readyState === HTMLMediaElement.HAVE_CURRENT_DATA) checkDecoder(layer);
+    if (!live && (layer.error || layer.readyState === HTMLMediaElement.HAVE_CURRENT_DATA)) checkDecoder(layer);
   }
   function onContentScroll(event) {
     if (!event.isTrusted || !event.target.matches?.(CONTENT_SCROLLERS) || !eligible()) return;
@@ -232,16 +237,30 @@
   function updateFit() {
     const fit = current.fit === 'stretch' ? 'fill' : current.fit === 'contain' ? 'contain' : 'cover';
     if (layer.style.objectFit !== fit) layer.style.objectFit = fit;
+    if (live) return; // The native player owns the source clock.
     const speed = Number.isFinite(current.speed) && current.speed >= 0.5 && current.speed <= 2 ? current.speed : 1;
     if (layer.defaultPlaybackRate !== speed) layer.defaultPlaybackRate = speed;
     if (layer.playbackRate !== speed) layer.playbackRate = speed;
   }
   async function reconcile(explicit = false) {
     const enabled = eligible();
-    watch(enabled);
-    if (!enabled) return unload();
-    if (source && source.id !== current.videoId) unload();
+    const id = live?.id || current?.videoId;
+    if (source && source.id !== id) unload();
+    if (!live) engine?.report('idle');
+    if (!enabled || (live && document.hidden)) {
+      watch(false);
+      if (live) engine.report('paused');
+      return unload();
+    }
+    if (source?.failed && !explicit) return;
+    watch(true);
     const rule = decision();
+    if (live && rule.action !== 'play') {
+      // Release the external renderer as well as the stream while hidden,
+      // sleeping, or paused by a desktop application rule.
+      engine.report('paused');
+      return unload();
+    }
     if (rule.action === 'stop') {
       // Keep listening for the resume condition. An in-flight read checks
       // the latest rule on completion, so a quick resume can share it.
@@ -257,17 +276,18 @@
     // read, never each pointer event or background-policy notification.
     if (policy && rule.action === 'pause') return;
     if (source?.pending) return explicit ? source.pending : undefined;
-    if (source && !explicit) return;
-    const request = source = { id: current.videoId };
+    if (source?.connection || (source && !explicit)) return;
+    if (source?.failed) unload();
+    const request = source = { id };
     request.pending = mount(request);
     try { await request.pending; } finally { request.pending = null; }
   }
   async function mount(request) {
-    const blob = await readBlob(request.id);
+    const blob = live ? null : await readBlob(request.id);
     if (request !== source) return;
     const rule = decision();
     if (!eligible() || rule.action === 'stop') return unload();
-    if (!blob) throw new Error('视频文件已丢失，请重新选择壁纸');
+    if (!live && !blob) throw new Error('视频文件已丢失，请重新选择壁纸');
     const app = document.getElementById('app');
     if (!app) return;
     const host = document.createElement('div');
@@ -279,14 +299,40 @@
     video.setAttribute('aria-hidden', 'true');
     video.muted = true;
     video.defaultMuted = true;
-    video.loop = true;
     video.playsInline = true;
+    function attach() {
+      layer = video;
+      updateFit();
+      host.appendChild(video);
+      app.prepend(host);
+      document.addEventListener('scroll', onContentScroll, { capture: true, passive: true, signal });
+      playback(decision());
+    }
+    if (live) {
+      request.connection = engine.connect(live, video, () => {
+        if (source !== request) return;
+        if (!eligible() || document.hidden || decision().action !== 'play') return unload();
+        attach();
+        document.body.setAttribute('data-liuli-video-wallpaper', '');
+      }, reason => {
+        if (source !== request) return;
+        unload();
+        watch(false);
+        engine.report(reason);
+        const failed = source = { id:request.id, failed:true };
+        if (live.mode === 'auto' && (reason === 'offline' || reason === 'disconnected')) {
+          failed.timer = setTimeout(() => {
+            if (source === failed) reconcile(true).catch(console.warn);
+          }, 60000);
+        }
+      });
+      return;
+    }
+    video.loop = true;
     video.preload = 'auto';
     video.poster = current.src || '';
     objectUrl = URL.createObjectURL(blob);
     video.src = objectUrl;
-    layer = video;
-    updateFit();
     // 播放失败仍用现有的图片壁纸层作为首帧兜底，不留下空白。
     video.addEventListener('playing', () => {
       if (layer !== video) return;
@@ -301,24 +347,23 @@
       cancelDecoderCheck();
       checkDecoder(video);
     });
-    host.appendChild(video);
-    app.prepend(host);
-    document.addEventListener('scroll', onContentScroll, { capture: true, passive: true, signal });
-    playback(rule);
+    attach();
   }
   function apply(state) {
     if (signal.aborted) return Promise.resolve();
     current = state;
+    live = engine?.source(state);
     return reconcile(true);
   }
   function syncPlayback() {
-    if (current?.kind === 'video' && !signal.aborted) reconcile().catch(console.warn);
+    if ((current?.kind === 'video' || live) && !signal.aborted) reconcile().catch(console.warn);
   }
   const release = policy?.subscribe(syncPlayback);
   document.addEventListener('visibilitychange', syncPlayback, { signal });
   document.addEventListener('pointerdown', syncPlayback, { passive: true, signal });
   reduced.addEventListener('change', syncPlayback, { signal });
   window.addEventListener('liuli-scope', syncPlayback, { signal });
+  window.addEventListener('liuli-we-render', () => apply(current).catch(console.warn), { signal });
   window.addEventListener('pagehide', () => {
     pageSuspended = true;
     syncPlayback();

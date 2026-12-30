@@ -1,5 +1,5 @@
-// Wallpaper Engine is a read-only source. The renderer never handles a native
-// path or executable. The main process owns the scoped, short-lived file handle.
+// Static previews are always saved before optional native playback. The
+// renderer never handles a native path or executable.
 (() => {
   'use strict';
   const KEY = 'liuli-dsh-wallpaper-engine';
@@ -76,6 +76,8 @@
       if (active && (active !== cfg?.id || hidden || !isUI())) cancel();
       refreshUI?.(cfg);
     });
+    const live = window.LiuliWeLive;
+    window.addEventListener('liuli-we-status', () => refreshUI?.(read()));
     function save(cfg) {
       try {
         if (cfg) localStorage.setItem(KEY, JSON.stringify(cfg));
@@ -90,7 +92,7 @@
       if (cfg && !save({ ...cfg, auto:false, id:newId(), status:'', selected:'' }) && !save(null))
         refreshUI?.(cfg, reasons.storage);
     }
-    async function update(options, automatic = false, stillCurrent = () => true) {
+    async function update(options, automatic = false, stillCurrent = () => true, explicit = false) {
       if (hidden || !isUI() || (automatic && (active || options.id !== read()?.id))) return;
       cancel();
       const id = newId();
@@ -133,7 +135,7 @@
           media = await decode(meta);
         }
         if (!fresh()) return false;
-        committed = apply(media, meta.type, meta);
+        committed = apply(media, meta.type, meta, explicit || cfg.mode === 'current');
         if (!committed) throw new Error('storage');
         cfg.rev = revision();
         cfg.selected = meta.selected;
@@ -155,10 +157,10 @@
       }
     }
 
-    function pick(projectKey, valid) {
+    function pick(projectKey, valid, explicit = true) {
       if (!/^[0-9a-f]{64}$/.test(projectKey)) return false;
       const cfg = read() || defaults;
-      return update({...cfg,mode:'library',projectKey,playlistId:'',auto:false,selected:''},false,valid);
+      return update({...cfg,mode:'library',projectKey,playlistId:'',auto:false,selected:''},false,valid,explicit);
     }
     function mount(parent, browse) {
       const ui = window.LiuliWallpaperUI;
@@ -174,6 +176,10 @@
           ui.icon('monitor', 17) + '<span>显示器</span></div>' +
           '<div class="liuli-we-screens" role="radiogroup" aria-label="小红车显示器"></div></div>' +
         '<button class="liuli-we-browse" type="button"></button>' +
+        '<div class="liuli-wall-row liuli-we-render-row"><div class="liuli-wall-row-label">' +
+          ui.icon('layers', 17) + '<span>动态渲染</span></div>' +
+          '<div class="liuli-we-render" role="radiogroup" aria-label="网页与场景动态渲染"></div>' +
+          '<div class="liuli-we-render-note" aria-live="polite"></div></div>' +
         '<div class="liuli-wall-row liuli-we-schedule"><div class="liuli-wall-row-label">' +
           ui.icon('clock', 17) + '<span></span></div>' +
           '<div class="liuli-wall-timing">' + ui.intervalMarkup('小红车刷新间隔（分钟）') +
@@ -182,7 +188,9 @@
           '<progress aria-label="读取壁纸进度" max="100" hidden></progress></div>' +
           '<button type="button" class="liuli-btn liuli-btn--primary"></button></div>' +
         '<details class="liuli-we-help"><summary>' + ui.icon('info',14) + '支持的壁纸与同步说明' + ui.icon('down',13) + '</summary>' +
-          '<p>只更换 QQ 壁纸，不改变桌面。支持图片与 100 MiB 以内的 MP4、WebM 视频。场景、网页及不兼容视频使用项目预览图。</p>' +
+          '<p>只更换 QQ 壁纸，不改变桌面。支持图片与 100 MiB 以内的 MP4、WebM 视频。不兼容的项目使用预览图。</p>' +
+          '<p>网页与场景默认显示预览图。动态渲染需要 Windows 上已运行的小红车 2.8 或更高版本，仅用于主窗口中手动选中的项目和当前桌面。随机与定时轮换只取预览图。</p>' +
+          '<p>自动选择使用 540p、最高 24 帧，等待小红车启动时保留预览。原生动态使用 720p、最高 30 帧。最小化、减少动态效果或无法播放时显示预览图。</p>' +
           '<p>多屏先点「检测」，再选显示器。切换到本地或网络壁纸后会暂停同步。若显示「本地配置」，使用的是小红车最近保存的项目。</p></details>';
       parent.appendChild(block);
       const detect = block.querySelector('.liuli-we-detect');
@@ -190,6 +198,9 @@
       const badge = block.querySelector('.liuli-we-badge');
       const source = block.querySelector('.liuli-we-modes');
       const screens = block.querySelector('.liuli-we-screens');
+      const rendering = block.querySelector('.liuli-we-render');
+      const note = block.querySelector('.liuli-we-render-note');
+      rendering.parentElement.hidden = !live;
       const now = block.querySelector('.liuli-btn--primary');
       const auto = block.querySelector('[type="checkbox"]');
       const interval = block.querySelector('[type="number"]');
@@ -221,7 +232,7 @@
           b.disabled = !!active;
         }
       }
-      for (const group of [source, screens]) {
+      for (const group of [source, screens, rendering]) {
         group.addEventListener('keydown', e => {
           const items = [...group.children], pos = items.indexOf(e.target);
           if (pos < 0 || active) return;
@@ -232,6 +243,11 @@
           e.preventDefault();
           items[next].focus();
           items[next].click();
+        });
+      }
+      for (const [key, label] of [['preview','静态预览'],['auto','自动选择'],['native','原生动态']]) {
+        radio(rendering, key, label, label, value => {
+          if (!live?.save(value)) refreshUI?.(read(), reasons.storage);
         });
       }
       for (const [key, label, detail] of [
@@ -285,6 +301,18 @@
         showConnection(current);
         drawScreens();
         mark(source, mode);
+        const renderMode = live?.mode() || 'preview';
+        mark(rendering, renderMode);
+        const playback = renderMode !== 'preview' && live?.status();
+        const stateLabel = {
+          playing:'主窗口正在播放', loading:'正在连接小红车…', paused:'已暂停，显示预览图',
+          offline:'小红车未运行，显示预览图', disconnected:'播放已中断，显示预览图',
+          failed:'动态播放不可用，已恢复预览图'
+        }[playback];
+        const quality = renderMode === 'auto' ? '540p · 24 帧' : '720p · 30 帧';
+        note.textContent = renderMode === 'preview'
+          ? '网页和场景显示预览图。仅为可信项目开启动效。'
+          : (stateLabel || '手动选择网页或场景后生效') + ' · ' + quality + '。项目可能联网或发声。';
         auto.checked = current.auto;
         if (document.activeElement !== interval) interval.value = current.minutes;
         interval.disabled = !!active;
@@ -316,7 +344,8 @@
         else if (active) details.push('正在从小红车读取壁纸…');
         else if (failure) details.push(reasons[current.status] + '，已保留原壁纸');
         else if (current.status === 'ok' || current.status === 'same') {
-          details.push((current.status === 'same' ? '壁纸未变化' : '已应用') + ' · ' + resultLabel[current.type]);
+          const result = current.type === 'preview' && playback === 'playing' ? '动态壁纸' : resultLabel[current.type];
+          details.push((current.status === 'same' ? '壁纸未变化' : '已应用') + ' · ' + result);
           if (follow) details.push(sourceLabel(current.source));
           else if (current.count) details.push(current.count + ' 项可选');
         } else details.push(follow ? '仅同步到 QQ，不改变桌面' :

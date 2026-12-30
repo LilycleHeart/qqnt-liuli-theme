@@ -155,7 +155,8 @@
           op.key = next.key;
           op.member = candidates.has(next.key);
           let ok = false;
-          try { ok = await apply(next.key, valid); }
+          // A timer or random draw must not run a Workshop project.
+          try { ok = await apply(next.key, valid, !!key && !automatic); }
           catch { /* Automatic rotation may skip missing or unsupported files. */ }
           // A successful apply itself increments the wallpaper revision.
           if (ok) return finish('ok', { current: next.key, history: next.history, remaining: next.remaining });

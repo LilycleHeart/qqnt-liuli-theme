@@ -348,8 +348,10 @@
       const pic=el('div','liuli-shelf-preview');
       image(row,pic);
       const h=el('h3','liuli-shelf-name',row.title);
+      const dynamic=['scene','web'].includes(row.kind) && window.LiuliWeLive;
+      const playback=dynamic ? (dynamic.mode()==='preview'?'静态预览，可在动态渲染中开启播放':'由小红车播放，项目可能联网或发声') : '';
       const meta=[row.key.startsWith('we:')?'Wallpaper Engine':'本地副本',
-        types[row.kind], row.type==='preview'?'仅预览图':'',row.size?size(row.size):''].filter(Boolean);
+        types[row.kind], row.type==='preview'?playback||'仅预览图':'',row.size?size(row.size):''].filter(Boolean);
       dialogue.append(pic,h,el('p','liuli-shelf-copy',meta.join(' · ')));
       const buttons=el('div','liuli-shelf-dialog-actions');
       const apply=button('设为壁纸','check',async()=>{
@@ -419,7 +421,8 @@
       const pic=el('span');
       image(row,pic);
       const title=el('span','liuli-tile-title',row.title);
-      const type=el('span','liuli-tile-type',types[row.kind]+(row.type==='preview'?'预览':''));
+      const previewOnly=row.type==='preview'&&!['scene','web'].includes(row.kind);
+      const type=el('span','liuli-tile-type',types[row.kind]+(previewOnly?'预览':''));
       open.replaceChildren(pic,title,type);
       card.append(open);
       if(batch) {
