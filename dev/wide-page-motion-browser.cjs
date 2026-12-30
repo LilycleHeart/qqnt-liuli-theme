@@ -46,8 +46,10 @@ function mount() {
   const animate = Element.prototype.animate;
   Element.prototype.animate = function(frames, options) {
     const a = animate.call(this, frames, options);
-    if (this.matches('.container-content-view,.contact,.recent-contact,.profile__body,.chat-msg-area,.tab-item-mask')) {
-      log.push({ a, el:this, key:this.classList.contains('container-content-view') ? 'view' : this.classList[0] });
+    if (this.matches('.container-content-view,.contact,.recent-contact,.profile__body,.chat-msg-area,.tab-item-mask,.empty-profile,.empty-panel')) {
+      const key = this.classList.contains('container-content-view') ? 'view' :
+        this.classList.contains('empty-aio') ? 'empty-aio' : this.classList[0];
+      log.push({ a, el:this, key });
     }
     return a;
   };
@@ -97,7 +99,7 @@ async function run(browser) {
         opacity:frames[0].opacity, duration:a.effect.getTiming().duration };
     });
   });
-  const check = async direction => {
+  const check = async (direction, right = direction > 0 ? 'profile__body' : 'chat-msg-area') => {
     const recorded = await take();
     const slide = recorded.filter(r => r.key === 'view');
     assert.equal(slide.length, 1, JSON.stringify(recorded));
@@ -106,8 +108,9 @@ async function run(browser) {
     const mask = recorded.filter(r => r.key === 'tab-item-mask');
     assert.equal(mask.length, 1);
     assert.equal(Math.sign(mask[0].y), -direction);
-    for (const part of direction > 0 ? ['contact','profile__body'] : ['recent-contact','chat-msg-area'])
-      assert(recorded.some(r => r.key === part && Number(r.opacity) < 1), part + ' should fade');
+    for (const part of [direction > 0 ? 'contact' : 'recent-contact', right])
+      assert.equal(recorded.filter(r => r.key === part && Number(r.opacity) < 1).length, 1, part + ' should fade once');
+    assert(!recorded.some(r => r.key === 'empty-panel'), 'do not fade nested empty-panel children');
     assert.equal(await page.locator('[data-liuli-nav-grid], .liuli-nav-expand').count(),0);
   };
   assert.deepEqual(await take(), []);
@@ -124,6 +127,79 @@ async function run(browser) {
   await tabs.nth(0).click();
   await check(-1);
   assert.deepEqual(await page.evaluate(() => testPages.actions),[[1,true],[1,true],[0,true]]);
+  // QQ renders nested placeholders when neither a profile nor a chat is open.
+  await page.evaluate(() => {
+    const {message,contact} = testPages;
+    const blank = document.createElement('div');
+    blank.className = 'empty-profile';
+    blank.innerHTML = '<div class="empty-panel"><div class="empty-panel q-empty-page"></div></div>';
+    testPages.profile = contact.querySelector('.profile__body');
+    testPages.profile.replaceWith(blank);
+    testPages.aio = message.querySelector('.aio');
+    const emptyChat = blank.cloneNode(true);
+    emptyChat.className = 'empty-panel empty-aio';
+    testPages.aio.replaceWith(emptyChat);
+  });
+  await tabs.nth(1).click();
+  await check(1, 'empty-profile');
+  await tabs.nth(0).click();
+  await check(-1, 'empty-aio');
+  // On the first real visit QQ can commit the contact route one frame
+  // before mounting its profile. It must join the existing animation.
+  const late = await page.evaluate(async () => {
+    const {contact, select, replace, log} = testPages;
+    const blank = contact.querySelector('.empty-profile');
+    const parent = blank.parentNode;
+    blank.remove();
+    select(1); replace(1);
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const left = log.find(row => row.key === 'contact').a;
+    parent.append(blank);
+    await Promise.resolve();
+    const right = log.find(row => row.key === 'empty-profile')?.a;
+    return {started:!!right, aligned:!!right && Math.abs(left.currentTime - right.currentTime) < 2};
+  });
+  assert.deepEqual(late, {started:true,aligned:true});
+  await check(1, 'empty-profile');
+  await tabs.nth(0).click();
+  await check(-1, 'empty-aio');
+  const firstFrame = await page.evaluate(async () => {
+    const {contact, select, replace, log} = testPages;
+    const blank = contact.querySelector('.empty-profile'), parent = blank.parentNode;
+    blank.remove();
+    select(1); replace(1);
+    await new Promise(requestAnimationFrame);
+    parent.append(blank);
+    await Promise.resolve();
+    const left = log.find(row => row.key === 'contact').a;
+    const right = log.find(row => row.key === 'empty-profile').a;
+    await Promise.all([left.ready, right.ready]);
+    return Math.abs(left.startTime - right.startTime);
+  });
+  assert(firstFrame < 1, 'a pending first paint must share the same animation clock');
+  await check(1, 'empty-profile');
+  await tabs.nth(0).click();
+  await check(-1, 'empty-aio');
+  await page.evaluate(async () => {
+    const {contact, select, replace} = testPages;
+    const blank = contact.querySelector('.empty-profile'), parent = blank.parentNode;
+    blank.remove();
+    select(1); replace(1);
+    await Promise.resolve();
+    select(0); replace(0);
+    select(1); replace(1);
+    // A stale observer must not double-animate the reused contact page.
+    parent.append(blank);
+  });
+  const reused = await take();
+  assert.equal(reused.filter(r => r.key === 'empty-profile').length, 1);
+  await tabs.nth(0).click();
+  await check(-1, 'empty-aio');
+  await page.evaluate(() => {
+    const {message,contact,profile,aio} = testPages;
+    message.querySelector('.empty-aio').replaceWith(aio);
+    contact.querySelector('.empty-profile').replaceWith(profile);
+  });
   await page.evaluate(() => {
     localStorage.setItem('liuli-layout',JSON.stringify({classicNavBottom:true,navPin:true}));
     window.LiuliLayout.applyAll();

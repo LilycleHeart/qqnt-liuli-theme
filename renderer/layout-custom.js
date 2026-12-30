@@ -462,6 +462,7 @@
       running.add(animation);
       const release = () => running.delete(animation);
       animation.finished.then(release, release);
+      return animation;
     };
     // QQ replaces the page and updates aria-pressed in either order. Pair the
     // two changes once, without watching lists, badges or repeated route events.
@@ -495,10 +496,36 @@
         // Fading the whole view would isolate every descendant backdrop filter.
         play(panel, [{ translate: '0 ' + direction * 32 + 'px' }, { translate: 'none' }], 300);
         const fade = [{ opacity: .38 }, { opacity: 1 }];
-        play(card, fade, 230);
+        const left = play(card, fade, 230);
         const main = panel.querySelector('.two-col-layout__main');
-        for (const part of main?.querySelectorAll('.chat-header, .chat-msg-area, .group-box, .profile__body, .sys-notify') || [])
-          play(part, fade, 230);
+        // The empty contact and chat panels each contain nested .empty-panel
+        // elements. Fade their outer surface once, just like a populated pane.
+        const surfaces = '.chat-header, .chat-msg-area, .group-box, .profile__body, .sys-notify, .empty-profile, .empty-aio';
+        const fadeRight = (late = false) => {
+          const parts = main.querySelectorAll(surfaces);
+          for (const part of parts) {
+            const right = play(part, fade, 230);
+            if (!late || !right) continue;
+            // During the very first paint the left animation may still be
+            // pending even though its element was mounted a frame earlier.
+            const align = () => {
+              if (running.has(right) && left.startTime != null) right.startTime = left.startTime;
+            };
+            if (left.startTime != null) align();
+            else left.ready.then(align, () => {});
+          }
+          return parts.length > 0;
+        };
+        if (main && !fadeRight() && left && panel.matches('.contact-layout')) {
+          // QQ may lazy-mount the first profile. Only watch the empty contact
+          // pane, at most for this fade. Never observe the message list here.
+          const pending = new MutationObserver(() => {
+            if (!running.has(left) || fadeRight(true)) pending.disconnect();
+          });
+          pending.observe(main, { childList: true, subtree: true });
+          const disconnect = () => pending.disconnect();
+          left.finished.then(disconnect, disconnect);
+        }
       } else {
         play(card || panel, [
           { translate: direction * 24 + 'px 0', opacity: .48 },
