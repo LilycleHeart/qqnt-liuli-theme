@@ -267,11 +267,16 @@ body .q-context-menu.aio-right-click-menu.liuli-menu-sorted > .q-context-menu-se
     height: auto !important;
     min-height: 0 !important;
   }
+  :scope[data-liuli-bottom-nav='expanded'] [data-liuli-nav-grid] {
+    --ll-extra-height: 40px;
+  }
+  [data-liuli-nav-grid], [data-liuli-nav-grid] .sidebar__nav {
+    grid-template-rows: repeat(var(--liuli-nav-extra-rows), var(--ll-extra-height, 0px)) 40px;
+  }
   :scope [data-liuli-nav-grid] {
     anchor-name: --ll-classic-toolbar;
     display: grid !important;
     grid-template-columns: repeat(var(--liuli-nav-cols), minmax(0, 1fr));
-    grid-template-rows: repeat(var(--liuli-nav-rows), 40px);
     place-items: center;
     width: 100% !important;
     height: auto !important;
@@ -285,6 +290,10 @@ body .q-context-menu.aio-right-click-menu.liuli-menu-sorted > .q-context-menu-se
   [data-liuli-nav-grid] :is(.sidebar__upper, .sidebar__lower, .sidebar__menu, .func-menu__item_wrap) {
     display: contents !important;
   }
+  [data-liuli-nav-moving] { align-content: end; }
+  [data-liuli-nav-moving] :is([data-liuli-nav-slot='fixed'], .liuli-nav-expand) {
+    z-index: 1;
+  }
   /* QQ 切页时按 .sidebar__nav.offsetHeight 计算原生入口数。display: contents
    * 会让高度归零，导致「联系人」被收到「更多」。保留可测的纵向导航区，
    * 让按钮沿用底栏的列和行高，向上多出的空间由工具栏裁切且不拦截点击。 */
@@ -292,7 +301,6 @@ body .q-context-menu.aio-right-click-menu.liuli-menu-sorted > .q-context-menu-se
     display: grid !important;
     grid-area: 1 / 1 / -1 / -1;
     grid-template-columns: subgrid;
-    grid-template-rows: repeat(var(--liuli-nav-rows), 40px);
     place-self: end stretch;
     place-items: center;
     align-content: end;
@@ -302,10 +310,18 @@ body .q-context-menu.aio-right-click-menu.liuli-menu-sorted > .q-context-menu-se
   [data-liuli-nav-grid] .sidebar__nav > .nav-item {
     pointer-events: auto;
   }
+  [data-liuli-nav-grid] .tab-item-mask {
+    pointer-events: none;
+  }
   [data-liuli-nav-grid] .nav-divider,
-  [data-liuli-nav-grid] .version-tip-button:empty,
-  :scope[data-liuli-bottom-nav='compact'] [data-liuli-nav-slot='extra'] {
+  [data-liuli-nav-grid] .version-tip-button:empty {
     display: none !important;
+  }
+  :scope[data-liuli-bottom-nav='compact'] [data-liuli-nav-slot='extra'] {
+    visibility: hidden;
+    opacity: 0;
+    translate: 0 6px;
+    pointer-events: none !important;
   }
   [data-liuli-nav-slot] {
     order: var(--liuli-nav-order) !important;
@@ -342,6 +358,27 @@ body .q-context-menu.aio-right-click-menu.liuli-menu-sorted > .q-context-menu-se
     color: var(--ll-brand, currentColor);
   }
   .liuli-nav-expand[aria-expanded='true'] svg { transform: rotate(180deg); }
+  @media (prefers-reduced-motion: no-preference) {
+    [data-liuli-nav-moving], [data-liuli-nav-moving] .sidebar__nav {
+      transition: grid-template-rows 230ms var(--ll-ease) !important;
+    }
+    [data-liuli-nav-moving] [data-liuli-nav-slot='extra'] {
+      transition: opacity 150ms ease-out 48ms, translate 190ms var(--ll-ease) 35ms, visibility 0s !important;
+    }
+    :scope[data-liuli-bottom-nav='compact'] [data-liuli-nav-moving] [data-liuli-nav-slot='extra'] {
+      transition: opacity 100ms ease-in, translate 145ms ease-in, visibility 0s 110ms !important;
+    }
+    :scope[data-liuli-bottom-nav='compact'] :is([data-liuli-nav-moving], [data-liuli-nav-moving] .sidebar__nav) {
+      transition: grid-template-rows 185ms cubic-bezier(.4, 0, .25, 1) !important;
+    }
+    .liuli-nav-expand { transition: background-color 160ms ease, color 160ms ease; }
+    .liuli-nav-expand svg { transition: transform 230ms var(--ll-ease); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :scope :is([data-liuli-nav-grid], .sidebar__nav, [data-liuli-nav-slot='extra'], .liuli-nav-expand, .liuli-nav-expand svg) {
+      transition: none !important;
+    }
+  }
   .liuli-nav-expand:focus-visible, [data-liuli-nav-slot]:focus-visible {
     outline: 2px solid var(--ll-brand, currentColor);
     outline-offset: -2px;

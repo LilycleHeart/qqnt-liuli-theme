@@ -64,6 +64,7 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     await main.setContent(fixture);
     await main.addScriptTag({ content: compiler + '\nwindow.compile = compileActiveThemeCss;' });
     await main.addStyleTag({ content: await main.evaluate(source => window.compile(source), css) });
+    await main.addScriptTag({ content: read('renderer/motion.js') });
     await main.addScriptTag({ content: layout });
     const original = await main.locator('.container-sidebar').boundingBox();
     assert.equal(original.width, 48);
@@ -75,11 +76,29 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
       // A flattened rail reports zero even if the dock itself looks correct.
       window.tabHeights = [];
       const rail = document.querySelector('.sidebar__nav');
+      const tabs = savedNodes.slice(0, 2);
+      const contacts = document.createElement('main');
+      contacts.className = 'two-col-layout contact-layout container-content-view';
+      contacts.innerHTML = '<div class="contact-layout__left-area"><div class="contact">Contacts</div></div>';
+      const pages = [document.querySelector('.container-content-view'), contacts];
+      for (const button of tabs) {
+        const mask = document.createElement('span');
+        mask.className = 'tab-item-mask';
+        mask.classList.toggle('is-active', button === tabs[0]);
+        mask.style.cssText = 'position:absolute;inset:0;opacity:.04';
+        button.style.position = 'relative';
+        button.prepend(mask);
+      }
       rail.addEventListener('click', event => {
         const tab = event.target.closest('[data-id="0"],[data-id="1"]');
         if (!tab) return;
         tabHeights.push(rail.offsetHeight);
-        for (const node of savedNodes.slice(0, 2)) node.setAttribute('aria-pressed', String(node === tab));
+        for (const node of tabs) {
+          node.setAttribute('aria-pressed', String(node === tab));
+          node.querySelector('.tab-item-mask').classList.toggle('is-active', node === tab);
+        }
+        const next = pages[tabs.indexOf(tab)];
+        if (!next.isConnected) document.querySelector('.container-content-view').replaceWith(next);
         savedNodes[1].setAttribute('aria-label', tab === savedNodes[1] ? '联系人' : '联系人 1个通知');
       });
       for (const node of savedNodes) {
@@ -112,6 +131,9 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     await toggle.waitFor();
     const check = async (count, open = false) => {
       await main.waitForFunction(n => document.querySelectorAll('[data-liuli-nav-slot=fixed]').length === n, count);
+      await main.waitForFunction(() => !document.querySelector('[data-liuli-nav-moving]'));
+      await view.evaluate(n => Promise.allSettled(n.getAnimations().filter(a =>
+        a.effect.getKeyframes()[0]?.translate).map(a => a.finished)));
       const rect = await side.boundingBox(), list = await view.boundingBox();
       assert.equal(rect.x, 8);
       assert.equal(rect.width, list.width);
@@ -139,6 +161,17 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
       }
     };
     await check(5);
+    assert.equal(await main.locator('[data-liuli-nav-moving]').count(), 0);
+    await main.evaluate(() => {
+      window.pageEffects = [];
+      const play = Element.prototype.animate;
+      Element.prototype.animate = function (frames, options) {
+        if (frames[0]?.translate && this.matches('.container-content-view,.contact,.tab-item-mask')) {
+          pageEffects.push([this.matches('.tab-item-mask') ? 'mask' : 'page', Math.sign(parseFloat(frames[0].translate))]);
+        }
+        return play.call(this, frames, options);
+      };
+    });
     for (const id of [1, 0, 1, 0]) {
       const tab = main.locator('[data-id="' + id + '"]');
       await tab.click();
@@ -148,13 +181,80 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
         'QQ needs a measurable navigation rail to keep Messages and Contacts on tab changes');
       await check(5);
     }
+    const effects = await main.evaluate(() => pageEffects.splice(0));
+    assert.deepEqual(effects.filter(([kind]) => kind === 'page'),
+      [1,-1,1,-1].map(d => ['page',d]), 'animate each committed page once in visual order');
+    assert.deepEqual(effects.filter(([kind]) => kind === 'mask'),
+      [-1,1,-1,1].map(d => ['mask',d]), 'move the selected background from the previous button');
     assert.deepEqual(await main.evaluate(() => clicks.splice(0)), ['1','0','1','0'].map(id => [id,true]));
+    await main.evaluate(() => {
+      localStorage.setItem('liuli-layout', JSON.stringify({classicNavOrder:['上:联系人','上:消息']}));
+      LiuliLayout.applyNav();
+    });
+    await main.locator('[data-id="1"]').click();
+    await main.locator('[data-id="1"]').click();
+    await main.evaluate(() => window.dispatchEvent(new Event('liuli-route')));
+    await main.locator('[data-id="0"]').click();
+    assert.deepEqual(await main.evaluate(() => pageEffects.splice(0).filter(([kind]) => kind === 'page')),
+      [['page',-1],['page',1]], 'custom order controls direction and a reselected tab must not replay');
+    await main.evaluate(() => {
+      clicks.splice(0);
+      localStorage.removeItem('liuli-layout');
+      LiuliLayout.applyNav();
+    });
+    await check(5);
     assert(await main.locator('.container-content-view').evaluate(n => {
       const b = n.getBoundingClientRect();
       return n.contains(document.elementFromPoint(b.left + 24, b.bottom - 8));
     }), 'the navigation rail must not intercept content above the dock');
     assert.equal(await toggle.getAttribute('title'), null, 'the expander must not show a native tooltip');
     assert.equal(await toggle.getAttribute('aria-label'), '展开导航');
+    const sampleFold = () => toggle.evaluate(button => {
+      const grid = button.closest('[data-liuli-nav-grid]'), side = grid.closest('.container-sidebar');
+      const fixed = grid.querySelector('[data-liuli-nav-slot="fixed"]');
+      const extra = grid.querySelector('[data-liuli-nav-slot="extra"]');
+      const before = [fixed,button].map(n => n.getBoundingClientRect().top);
+      button.click();
+      const animations = grid.getAnimations({subtree:true}).filter(a => a instanceof CSSTransition);
+      for (const a of animations) { a.pause(); a.currentTime = 80; }
+      const sample = {
+        tracks:animations.filter(a => a.transitionProperty === 'grid-template-rows').length,
+        arrow:animations.some(a => a.effect.target === button.firstElementChild && a.transitionProperty === 'transform'),
+        stationary:[fixed,button].every((n,i) => Math.abs(n.getBoundingClientRect().top - before[i]) < 1),
+        height:side.offsetHeight, opacity:Number(getComputedStyle(extra).opacity),
+        expanded:button.getAttribute('aria-expanded')
+      };
+      for (const a of animations) a.finish();
+      return sample;
+    });
+    for (const expanded of [true, false]) {
+      const mid = await sampleFold();
+      assert.equal(mid.tracks, 2, 'Both grids must move together');
+      assert(mid.arrow && mid.stationary, JSON.stringify(mid));
+      assert(mid.height > 48 && mid.height < 88 && mid.opacity > 0 && mid.opacity < 1, JSON.stringify(mid));
+      assert.equal(mid.expanded, String(expanded));
+      await check(5, expanded);
+    }
+    await toggle.evaluate(button => {
+      button.click();
+      for (const a of button.parentElement.getAnimations()) a.currentTime = 65;
+      button.click();
+      button.click();
+    });
+    await check(5, true);
+    await toggle.focus();
+    await main.keyboard.press('Escape');
+    await check(5);
+    await main.emulateMedia({reducedMotion:'reduce'});
+    const still = await sampleFold();
+    assert.equal(still.tracks, 0);
+    assert.equal(still.height, 88);
+    assert.equal((await sampleFold()).height, 48);
+    await main.locator('[data-id="1"]').click();
+    await main.locator('[data-id="0"]').click();
+    assert.deepEqual(await main.evaluate(() => pageEffects), []);
+    await main.evaluate(() => clicks.splice(0));
+    await main.emulateMedia({reducedMotion:'no-preference'});
     // QQ mounts this popup under body and only removes it on animationend.
     // A CSS-only visual hide would leave an invisible click target behind.
     await main.evaluate(() => {
@@ -344,6 +444,7 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     });
     await toggle.waitFor();
     await toggle.click();
+    await main.waitForFunction(() => !document.querySelector('[data-liuli-nav-moving]'));
     await main.locator('[data-test="25"] button').click();
     await main.locator('[data-test="0"] button').click();
     await main.keyboard.press('Escape');

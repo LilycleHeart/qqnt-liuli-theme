@@ -338,11 +338,12 @@
     dock.events.abort();
     dock.resize.disconnect();
     dock.changes.disconnect();
+    dock.toolbar.removeAttribute('data-liuli-nav-moving');
     dock.content.removeAttribute('data-liuli-bottom-nav');
     document.body.removeAttribute('data-liuli-classic-dock');
     dock.toolbar.removeAttribute('data-liuli-nav-grid');
     dock.toolbar.style.removeProperty('--liuli-nav-cols');
-    dock.toolbar.style.removeProperty('--liuli-nav-rows');
+    dock.toolbar.style.removeProperty('--liuli-nav-extra-rows');
     for (const item of dock.items) clearSlot(item);
     dock.toggle.remove();
     dock = null;
@@ -354,19 +355,39 @@
   function navTarget(item) {
     return item.querySelector('[bf-toolbar-item], button, [tabindex]') || item;
   }
-  function setDockOpen(open) {
+  function setDockOpen(open, interactive = true) {
     if (!dock) return;
-    const { content, toolbar, toggle, slots, cols } = dock;
+    const owner = dock;
+    const { content, toolbar, toggle } = owner;
     const expanded = open && !toggle.hidden;
     const value = expanded ? 'expanded' : 'compact';
-    if (content.dataset.liuliBottomNav !== value) content.dataset.liuliBottomNav = value;
-    const rows = expanded ? Math.ceil((dock.items.length - slots) / cols) + 1 : 1;
-    if (toolbar.style.getPropertyValue('--liuli-nav-rows') !== String(rows))
-      toolbar.style.setProperty('--liuli-nav-rows', rows);
+    if (content.dataset.liuliBottomNav === value) return;
+    const move = interactive && !document.hidden && !window.LiuliMotion?.reduced &&
+      typeof toolbar.getAnimations === 'function';
+    toolbar.toggleAttribute('data-liuli-nav-moving', move);
+    content.dataset.liuliBottomNav = value;
     if (toggle.getAttribute('aria-expanded') !== String(expanded)) {
       toggle.setAttribute('aria-expanded', String(expanded));
       toggle.setAttribute('aria-label', expanded ? '收起导航' : '展开导航');
     }
+    owner.fold = null;
+    if (!interactive) return;
+    // Pin the last row while the tracks resize. Restore normal scroll
+    // alignment only at rest so an oversized grid can reach its first row.
+    // When reversed mid-flight CSS can shorten the geometry transition
+    // independently of the delayed icon fade. Settle only this toggle.
+    const transitions = move ? toolbar.getAnimations({ subtree: true }).filter(a =>
+      a.transitionProperty === 'grid-template-rows' ||
+      (['translate', 'opacity'].includes(a.transitionProperty) && a.effect.target.dataset.liuliNavSlot === 'extra')) : [];
+    owner.fold = transitions;
+    const settle = () => {
+      if (dock !== owner || owner.fold !== transitions) return;
+      owner.fold = null;
+      toolbar.removeAttribute('data-liuli-nav-moving');
+      if (content.dataset.liuliBottomNav === 'expanded') toolbar.scrollTop = toolbar.scrollHeight;
+    };
+    if (transitions.length) Promise.allSettled(transitions.map(a => a.finished)).then(settle);
+    else settle();
   }
   function onDockKey(event) {
     if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -411,6 +432,59 @@
     for (const type of ['mouseenter', 'mouseover', 'mousemove', 'pointerenter', 'pointerover', 'pointermove'])
       toolbar.addEventListener(type, onHover, { capture: true, passive: true, signal });
   }
+  function bindDockPages(content, toolbar, signal) {
+    const view = () => content.querySelector(':scope > .container-content-view');
+    const active = () => toolbar.querySelector('.sidebar__nav > .nav-item[aria-pressed="true"]');
+    let page = view(), tab = active(), slide, highlight;
+    const stop = () => {
+      slide?.cancel();
+      highlight?.cancel();
+    };
+    // QQ replaces the page and updates aria-pressed in either order. Pair the
+    // two changes once, without watching lists, badges or repeated route events.
+    const observer = new MutationObserver(() => {
+      const next = active(), panel = view();
+      if (!next || !panel) return;
+      if (!page || !tab) { page = panel; tab = next; return; }
+      if (panel === page || next === tab) return;
+      const from = tab;
+      page = panel;
+      tab = next;
+      const motion = window.LiuliMotion;
+      if (!motion || motion.reduced || document.hidden || signal.aborted ||
+          navKey(norm(labelOf(from))) === navKey(norm(labelOf(next)))) return;
+      // Use the configured display order, including folded shortcuts.
+      const order = node => Number(node.style.getPropertyValue('--liuli-nav-order'));
+      const direction = order(next) < order(from) ? -1 : 1;
+      const mask = next.querySelector('.tab-item-mask.is-active');
+      const visible = node => node.dataset.liuliNavSlot === 'fixed' ||
+        (node.dataset.liuliNavSlot === 'extra' && content.dataset.liuliBottomNav === 'expanded');
+      const travel = mask && visible(from) && visible(next);
+      const start = travel && from.querySelector('.tab-item-mask')?.getBoundingClientRect();
+      const end = travel && next.getBoundingClientRect();
+      stop();
+      const easing = 'cubic-bezier(.22, 1, .36, 1)';
+      // Fade the glass card itself. Fading its parent isolates the backdrop
+      // and makes the wallpaper lose its blur during the transition.
+      const card = panel.querySelector('.recent-contact, .contact-layout__left-area > .contact') || panel;
+      slide = motion.play(card, [
+        { translate: direction * 24 + 'px 0', opacity: .48 },
+        { translate: 'none', opacity: 1 }
+      ], { duration: 260, easing });
+      if (start?.width && end?.width) {
+        // Moving the native mask preserves QQ's icons, unread badges and hits.
+        const x = start.left - end.left + (start.width - end.width) / 2;
+        const y = start.top - end.top + (start.height - end.height) / 2;
+        highlight = motion.play(mask, [
+          { translate: x + 'px ' + y + 'px', opacity: .22 },
+          { translate: 'none' }
+        ], { duration: 240, easing });
+      }
+    });
+    observer.observe(content, { childList: true });
+    observer.observe(toolbar, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
+    signal.addEventListener('abort', () => { observer.disconnect(); stop(); }, { once: true });
+  }
   function mountDock(content, toolbar) {
     // The native navigation overflow menu is a direct child of body, outside
     // the grid. Give its CSS a cheap scope without watching the message tree.
@@ -428,6 +502,7 @@
     changes.observe(toolbar, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'hidden'] });
     dock = { content, toolbar, toggle, events, resize, changes, items: [] };
     bindDockClicks(toolbar, events.signal);
+    bindDockPages(content, toolbar, events.signal);
     toolbar.addEventListener('contextmenu', event => {
       if (event.ctrlKey || event.defaultPrevented) return;
       event.preventDefault();
@@ -436,7 +511,6 @@
     }, capture);
     toggle.addEventListener('click', () => {
       setDockOpen(content.dataset.liuliBottomNav !== 'expanded');
-      if (content.dataset.liuliBottomNav === 'expanded') toolbar.scrollTop = toolbar.scrollHeight;
     }, { signal: events.signal });
     toolbar.addEventListener('keydown', onDockKey, capture);
     document.addEventListener('pointerdown', event => {
@@ -480,13 +554,18 @@
     dock.toggle.toggleAttribute('hidden', !extra.length);
     if (toolbar.style.getPropertyValue('--liuli-nav-cols') !== String(cols))
       toolbar.style.setProperty('--liuli-nav-cols', cols);
+    // Keep the same number of tracks in both states so Chromium can
+    // interpolate their sizes. repeat() needs at least one zero-height track.
+    const rows = String(Math.max(1, Math.ceil(extra.length / cols)));
+    if (toolbar.style.getPropertyValue('--liuli-nav-extra-rows') !== rows)
+      toolbar.style.setProperty('--liuli-nav-extra-rows', rows);
     items.forEach((item, i) => {
       const slot = i < slots ? 'fixed' : 'extra';
       if (item.dataset.liuliNavSlot !== slot) item.dataset.liuliNavSlot = slot;
       if (item.style.getPropertyValue('--liuli-nav-order') !== String(i))
         item.style.setProperty('--liuli-nav-order', i);
     });
-    setDockOpen(content.dataset.liuliBottomNav === 'expanded');
+    setDockOpen(content.dataset.liuliBottomNav === 'expanded', false);
     publishInventory(keys, capacity, tools);
   }
   function applyNav(cfg = loadLayout()) {
