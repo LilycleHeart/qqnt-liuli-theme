@@ -4,7 +4,7 @@
   'use strict';
   const icons={
     '主题':'look','材质':'layers','颜色来源':'color','颜色角色':'blend','聊天消息':'chat','会话列表':'list',
-    '输入框':'edit','输入框按钮':'apps','窗口按钮':'maximizeApp','右键菜单':'queue','左侧边栏':'layout',
+    '输入框':'edit','输入框按钮':'apps','窗口按钮':'maximizeApp','右键菜单':'queue','左侧边栏':'layout','经典底栏':'apps',
     '文字':'text','消息文字层级':'size','昵称文字阴影':'shadow','诊断':'diag'
   };
   const entries=[
@@ -31,14 +31,15 @@
     ['layout','会话列表','置顶与会话列表','折叠 分组 强调色 选中会话 空会话 QQ 图标'],
     ['layout','输入框','输入框布局','浮动 原版 TG 输入栏'],
     ['layout','输入框按钮','输入框按钮','工具栏 排序 表情 快捷按钮'],
-    ['layout','左侧边栏','左侧与底部导航栏','导航 固定 自动隐藏 底部快捷入口 经典模式 排序 更多'],
+    ['layout','左侧边栏','左侧导航栏','导航 固定 自动隐藏 底部快捷入口 更多'],
     ['layout','窗口按钮','标题栏和窗口按钮','提示 边缘 唤出 关闭 最大化'],
     ['layout','右键菜单','右键菜单','紧凑 右击 排序'],
     ['text','文字','字体与 Markdown','默认字体 自定义字体 渲染 公式'],
     ['text','消息文字层级','消息字号','正文 字体大小 昵称 头衔 标签'],
     ['text','昵称文字阴影','昵称文字阴影','自定义 阴影 颜色 角度 透明度'],
     ['diag','诊断','运行状态与诊断包','错误 日志 导出 截图 版本 文件夹'],
-    ['wallpaper','','迷你窗跟随聊天壁纸','迷你窗口 小窗 摸鱼 背景 透明度 壁纸模糊度 mini','[data-liuli-setting=miniWindowWallpaper]']
+    ['wallpaper','','迷你窗跟随聊天壁纸','迷你窗口 小窗 摸鱼 背景 透明度 壁纸模糊度 mini','[data-liuli-setting=miniWindowWallpaper]'],
+    ['layout','经典底栏','自定义经典底栏','经典模式导航栏 底部导航栏 排序 常驻 收起 隐藏 按钮 联系人 更多']
   ];
   const ui=()=>window.LiuliWallpaperUI;
   const make=(tag,cls,text)=>{
@@ -80,7 +81,7 @@
   function shortcuts(page) {
     const nav=make('nav','liuli-section-links');
     nav.setAttribute('aria-label','布局分组');
-    for(const label of ['聊天消息','会话列表','输入框','输入框按钮','左侧边栏','窗口按钮','右键菜单']){
+    for(const label of ['聊天消息','会话列表','输入框','输入框按钮','经典底栏','左侧边栏','窗口按钮','右键菜单']){
       const b=make('button','',label);
       b.type='button';
       b.addEventListener('click',()=>jump(page,label));

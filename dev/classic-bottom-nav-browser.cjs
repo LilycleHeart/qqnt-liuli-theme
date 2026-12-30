@@ -266,7 +266,7 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     const contacts = list.locator('[data-order-key="上:联系人"]');
     await contacts.getByRole('button', { name: '隐藏联系人' }).click();
     await main.locator('[data-id="1"]').waitFor({ state: 'hidden' });
-    await contacts.getByRole('button', { name: '显示联系人' }).click();
+    await contacts.getByRole('button', { name: '常驻联系人' }).click();
     await main.locator('[data-id="1"][data-liuli-nav-slot="fixed"]').waitFor();
     await check(5);
     const mail = list.locator('[data-order-key="下:邮箱"]');
@@ -278,14 +278,14 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     await mail.getByRole('button', { name: '隐藏邮箱' }).click();
     await main.locator('[data-id="7"]').waitFor({ state: 'hidden' });
     await main.locator('[data-id="0"]').evaluate(node => { node.setAttribute('aria-label', '消息 99+条未读'); });
-    await mail.getByRole('button', { name: '显示邮箱' }).click();
+    await mail.getByRole('button', { name: '常驻邮箱' }).click();
     await settings.locator('.liuli-mode-row').filter({ hasText: '底部常驻入口数' }).getByText('3').click();
     await main.bringToFront();
     await check(3);
     await toggle.click();
     await check(3, true);
     await toggle.click();
-    await settings.getByText('恢复底部默认顺序和数量').click();
+    await settings.getByText('恢复底栏默认设置').click();
     await check(5);
     await main.setViewportSize({ width: 205, height: 480 });
     await check(3);

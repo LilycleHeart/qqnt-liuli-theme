@@ -156,6 +156,7 @@
   const shortcutStates = new Map();
   const shortcutPinsOriginal = new Map();
   let shortcutsEnabled = false;
+  let dockTools = [];
   let shortcutFrame = 0;
   function shortcutOwner() {
     const anchor = document.querySelector('.sidebar__menu .func-menu-more-component .icon-item');
@@ -194,7 +195,7 @@
   }
   function syncShortcuts() {
     shortcutFrame = 0;
-    if (!shortcutsEnabled) return;
+    if (!shortcutsEnabled && !dockTools.length) return;
     for (const [pin, original] of shortcutPinsOriginal) if (!pin.isConnected) {
       restoreShortcutPin(pin, original);
       shortcutPinsOriginal.delete(pin);
@@ -216,19 +217,34 @@
       // Only lift the single optional slot; never write QQ's account preference.
       const optional = component.ctx.getSideBarMenuItems([]).filter(id => configs[id]);
       if (!optional.length) return;
-      state = { component, optional, originalItems: [...items], originalHidden: [...hidden],
-        itemArrays: new Set(), hiddenArrays: new Set() };
+      state = { component, optional, items, hidden, originalItems: [...items], originalHidden: [...hidden] };
       shortcutStates.set(component, state);
     }
-    state.itemArrays.add(items);
-    state.hiddenArrays.add(hidden);
-    const pins = shortcutPins(state);
-    const fixed = state.originalItems.filter(item => !state.optional.includes(item.id));
-    const changedItems = replaceItems(items, [...pins.map(id => configs[id]), ...fixed]);
+    // QQ can populate fixed tools (e.g. Phone) after the first paint. Its
+    // computed arrays are replaced independently. Release the old array and
+    // capture each new native list before mixing in our own shortcuts.
+    if (state.items !== items) {
+      replaceItems(state.items, state.originalItems);
+      state.items = items;
+      state.originalItems = [...items];
+    }
+    if (state.hidden !== hidden) {
+      replaceItems(state.hidden, state.originalHidden);
+      state.hidden = hidden;
+      state.originalHidden = [...hidden];
+    }
+    const pins = shortcutsEnabled ? shortcutPins(state) :
+      state.originalItems.filter(item => state.optional.includes(item.id)).map(item => item.id);
+    // The dock may also use a native tool without pinning it to QQ's
+    // vertical sidebar. Leave both QQ's settings and the user's pins alone.
+    const extra = state.optional.filter(id => !pins.includes(id) && dockTools.includes(configs[id].label));
+    const fixed = items.filter(item => !state.optional.includes(item.id));
+    const changedItems = replaceItems(items, [...pins.map(id => configs[id]), ...extra.map(id => configs[id]), ...fixed]);
     // Keep all existing native pin buttons available, including already pinned
     // entries, so the same button can remove an entry without another settings UI.
-    const changedHidden = replaceItems(hidden, state.optional.map(id => configs[id]));
+    const changedHidden = replaceItems(hidden, shortcutsEnabled ? state.optional.map(id => configs[id]) : state.originalHidden);
     if (changedItems || changedHidden) component.proxy?.$forceUpdate();
+    if (!shortcutsEnabled) return;
     for (const row of document.querySelectorAll('.more-h-menu-item')) {
       const label = row.querySelector('.func-menu-label')?.textContent.trim();
       const id = state.optional.find(id => configs[id].label === label);
@@ -249,7 +265,20 @@
     }
   }
   function scheduleShortcuts() {
-    if (shortcutsEnabled && !shortcutFrame) shortcutFrame = requestAnimationFrame(syncShortcuts);
+    if ((shortcutsEnabled || dockTools.length) && !shortcutFrame) shortcutFrame = requestAnimationFrame(syncShortcuts);
+  }
+  function classicDockTools(labels) {
+    const next = labels || [];
+    if (next.length !== dockTools.length || next.some((key, i) => key !== dockTools[i])) {
+      dockTools = next.slice();
+      sidebarShortcutLimit(shortcutsEnabled);
+    }
+    if (!labels) return [];
+    const owner = shortcutOwner();
+    if (typeof owner?.ctx?.getSideBarMenuItems !== 'function') return [];
+    const configs = owner.setupState.allMenuConfig;
+    const optional = shortcutStates.get(owner)?.optional || owner.ctx.getSideBarMenuItems([]);
+    return Array.isArray(optional) ? optional.map(id => configs[id]?.label).filter(label => typeof label === 'string' && label) : [];
   }
   function shortcutPinClick(event) {
     if (!shortcutsEnabled || event.button !== 0) return;
@@ -271,15 +300,17 @@
     syncShortcuts();
   }
   function sidebarShortcutLimit(enabled) {
+    const wasEnabled = shortcutsEnabled;
     shortcutsEnabled = enabled === true;
     document.body.toggleAttribute('data-liuli-shortcuts-unlocked', shortcutsEnabled);
-    if (shortcutsEnabled) { syncShortcuts(); return; }
+    if (shortcutsEnabled || (dockTools.length && !wasEnabled)) { syncShortcuts(); return; }
     cancelAnimationFrame(shortcutFrame);
     shortcutFrame = 0;
     for (const state of shortcutStates.values()) restoreShortcutState(state);
     for (const [pin, original] of shortcutPinsOriginal) restoreShortcutPin(pin, original);
     shortcutPinsOriginal.clear();
     shortcutStates.clear();
+    if (dockTools.length) syncShortcuts();
   }
   function restoreShortcutPin(pin, original) {
     for (const [name, value] of [['role', original.role], ['aria-label', original.label], ['aria-pressed', original.pressed]]) {
@@ -292,8 +323,8 @@
     }
   }
   function restoreShortcutState(state) {
-    for (const array of state.itemArrays) replaceItems(array, state.originalItems);
-    for (const array of state.hiddenArrays) replaceItems(array, state.originalHidden);
+    replaceItems(state.items, state.originalItems);
+    replaceItems(state.hidden, state.originalHidden);
     if (!state.component.isUnmounted && state.component.vnode?.el?.isConnected) state.component.proxy?.$forceUpdate();
   }
   function configuredShortcuts() {
@@ -395,7 +426,7 @@
           (pinnedMoreMenu && pinnedMoreMenu.parentElement !== document.body) || records.some(pinnedMoreBindingChanged))) {
       bindPinnedMoreMenu();
     }
-    if (!shortcutsEnabled) return;
+    if (!shortcutsEnabled && !dockTools.length) return;
     if (records.some(record => {
       const target = record.target;
       if (inIgnoredScrollScope(target)) return false;
@@ -416,6 +447,7 @@
   document.addEventListener('click', shortcutPinClick, true);
   window.addEventListener('storage', shortcutsStorage);
   window.__liuliSidebarShortcuts = { apply: sidebarShortcutLimit, dispose() {
+    dockTools = [];
     sidebarShortcutLimit(false);
     shortcutObserver.disconnect();
     pinnedMoreScopeObserver.disconnect();
@@ -431,7 +463,7 @@
   // favorite/mail replacement must not undo the native menu's expanded slots.
   const sidebarShortcut = () => false;
 
-  window.LiuliQQ = Object.freeze({ messageRecord, loadedMessageSequence, selfUid, contactType, sidebarShortcut, sidebarShortcutLimit });
+  window.LiuliQQ = Object.freeze({ messageRecord, loadedMessageSequence, selfUid, contactType, sidebarShortcut, sidebarShortcutLimit, classicDockTools });
   bindPinnedMoreMenu();
   configuredShortcuts();
 })();

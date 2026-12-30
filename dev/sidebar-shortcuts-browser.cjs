@@ -195,8 +195,21 @@ const fixture = () => {
     await waitItems(main, ['favorites', 'qzone', 'more']);
     await main.addScriptTag({ content: read('renderer/qq.js') });
     await waitItems(main, ['favorites', 'qzone', 'more']);
+    // A late QQ config update replaces only the items array. Phone must not
+    // disappear on the next refresh or when the plugin relinquishes control.
+    await main.evaluate(() => {
+      const { component, originalItems } = window.nativeMenu;
+      component.ctx.items = [originalItems[0], { id:'phone', label:'我的手机', action() {} }, originalItems[1]];
+      component.proxy.$forceUpdate();
+    });
+    await waitItems(main, ['favorites', 'qzone', 'phone', 'more']);
+    await main.evaluate(() => window.LiuliQQ.classicDockTools(['邮箱']));
+    await waitItems(main, ['favorites', 'qzone', 'mail', 'phone', 'more']);
+    await main.evaluate(() => window.LiuliQQ.classicDockTools(null));
+    await waitItems(main, ['favorites', 'qzone', 'phone', 'more']);
     await main.evaluate(() => window.__liuliSidebarShortcuts.dispose());
-    assert.deepEqual((await inspect(main)).items, ['favorites', 'more']);
+    assert.deepEqual((await inspect(main)).items, ['favorites', 'phone', 'more']);
+    assert.deepEqual((await inspect(main)).storeWrites, []);
     report.cases.push({ name: 'reinjection-disposal', passed: true, state: await inspect(main) });
     assert.deepEqual(errors, []);
     assert.deepEqual(report.failures, [], 'Native component lifecycle cleanup failed');
