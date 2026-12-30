@@ -39,7 +39,12 @@ node dev/forward-card-roles-browser.cjs playwright 'C:/Program Files (x86)/Micro
 
 `message-spacing-browser.cjs`、`same-name-switch-browser.cjs`、`same-name-switch-compat-browser.cjs` 和 `self-link-emphasis-browser.cjs` 支持 `LIULI_PLAYWRIGHT_PATH` 环境变量；显式位置参数优先。除兼容脚本 `same-name-switch-compat-browser.cjs` 外，这组脚本还支持 `LIULI_BROWSER_PATH`，未指定浏览器时保留 Windows Edge 默认路径。其他脚本应通过位置参数传值。
 
-## QQ 实机手动滚动采样
+## QQ 实机滚动验证
+
+打开可用于测试的 QQ 会话并启用本机 `ll-cdp`，再从仓库根目录运行 `node dev/qq-extreme-scroll.cjs --latest`。运行条件、对照参数和验收标准见[滚动测试规范](SCROLL-TESTING.md)。
+
+<details>
+<summary>历史采样记录（以下四个脚本均已移出当前仓库，仅供解读旧报告）</summary>
 
 先打开 QQ 的目标会话并启用本机 `ll-cdp`，再从仓库根目录运行 `node dev/qq-scroll-capture.cjs 20`。看到 `Recording now` 后，在 QQ 消息区正常快速上翻；采样到时自动停止，报告保存到 `output/`。脚本不会帮你滚动、修改主题或读取聊天正文。最慢的长帧明细在 `summary.worstLongFrames`；原始输入、滚动事件及直接挂载、移除的消息行数量使用同一时间轴。
 
@@ -68,6 +73,8 @@ node dev/forward-card-roles-browser.cjs playwright 'C:/Program Files (x86)/Micro
 原生性能报告的 `styleContexts` 按保留下来的外层事件拆分样式计算耗时，并标出可识别的调用脚本。事件嵌套只说明重算发生在哪个回调内，不说明哪条样式规则触发了重算。缺少外层事件的记录标为 `unattributed`；有丢块的录制也不能用于精确归因。
 
 `node dev/qq-sustained-scroll.cjs 20 sheet-ab geometry` 用临时探针统计高速上翻中段的 4 秒内，聊天列表读取位置、调整位置和测量矩形各花多久。探针不改变参数和返回值，结束后还原；它有额外开销，不用于验收帧率。`omit:layout.css,bubbles.css` 可以一起停用两个主题文件，找出需要继续排查的范围。报告中 `valid` 只代表本轮采样有效；`comparisons` 另查两轮视口、历史首尾和经过的消息是否相同，不可比的轮次不能当作等外观提速。
+
+</details>
 
 ## 历史基线与兼容诊断
 
