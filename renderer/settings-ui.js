@@ -38,7 +38,7 @@
     ['text','消息文字层级','消息字号','正文 字体大小 昵称 头衔 标签'],
     ['text','昵称文字阴影','昵称文字阴影','自定义 阴影 颜色 角度 透明度'],
     ['diag','诊断','运行状态与诊断包','错误 日志 导出 截图 版本 文件夹'],
-    ['wallpaper','','迷你窗跟随聊天壁纸','迷你窗口 小窗 摸鱼 背景 透明度 mini','[data-liuli-setting=miniWindowWallpaper]']
+    ['wallpaper','','迷你窗跟随聊天壁纸','迷你窗口 小窗 摸鱼 背景 透明度 壁纸模糊度 mini','[data-liuli-setting=miniWindowWallpaper]']
   ];
   const ui=()=>window.LiuliWallpaperUI;
   const make=(tag,cls,text)=>{

@@ -76,6 +76,7 @@
     return /mini-?fishing/i.test(hash) || /mini-?fishing/i.test(search) || /^MiniFishing/i.test(winName) ||
       /^#\/(?:toast-msg|tray-notification)(\/|$|\?)/i.test(hash);
   }
+  let miniPanel = null;
   function installRouteScope() {
     if (window.__liuliRouteScope) return;
     window.__liuliRouteScope = true;
@@ -123,6 +124,16 @@
         else delete body.dataset.liuliMiniShell;
         syncMiniPanelPalette();
       }
+      if (miniShell && !miniPanel) {
+        miniPanel = window.LiuliWallpaperTuning?.watchMiniPanel({
+          read: () => llModeCfg,
+          save: patch => applySettings({ ...llModeCfg, ...patch }, true),
+          preview: blur => applyWallpaperVisual(llWpLast, blur)
+        });
+      } else if (!miniShell && miniPanel) {
+        miniPanel.dispose();
+        miniPanel = null;
+      }
       const scope = excluded ? 'boot' : /^#\/setting(?:\/|$)/.test(route) ? 'setting' :
         /^#\/main(?:\/|$)/.test(route) ? 'main' : 'aux';
       if (body.dataset.liuliScope !== scope) {
@@ -150,8 +161,14 @@
     };
     sync();
     addEventListener('liuli-route', sync);
+    addEventListener('hashchange', sync);
+    addEventListener('pageshow', sync);
+    addEventListener('pagehide', () => {
+      miniPanel?.dispose();
+      miniPanel = null;
+    });
     if (typeof MutationObserver === 'function') {
-      new MutationObserver(sync).observe(body, { attributes: true, attributeFilter: ['window-name'] });
+      new MutationObserver(sync).observe(body, { attributes: true, attributeFilter: ['window-name', 'data-liuli-mini-shell'] });
     }
   }
   function chromaticSourceFromCanvas(ctx, w, h) {
@@ -1074,6 +1091,7 @@
     hideAllNames: false,
     scrollTime: false,
     miniWindowWallpaper: false,
+    miniWindowBlur: 8,
     hideEmptyLogo: true,
     chatStyle: 'tg',
     avatarPosition: 'bottom',
@@ -1101,6 +1119,8 @@
     cfg.avatarPosition = cfg.avatarPosition === 'top' ? 'top' : 'bottom';
     cfg.scrollTime = cfg.scrollTime === true;
     cfg.miniWindowWallpaper = cfg.miniWindowWallpaper === true;
+    cfg.miniWindowBlur = Number.isFinite(cfg.miniWindowBlur)
+      ? Math.min(24, Math.max(0, Math.round(cfg.miniWindowBlur))) : DEFAULT_SETTINGS.miniWindowBlur;
     cfg.hideAllNames = cfg.hideAllNames === true;
     cfg.timSenderPosition = cfg.timSenderPosition === 'inside' ? 'inside' : 'outside';
     cfg.selfTextAlign = cfg.selfTextAlign === 'left' ? 'left' : 'right';
@@ -1337,8 +1357,12 @@
       .some(key => previous[key] !== llModeCfg[key]);
     llSettingsApplied = true;
     window.__liuliSettingsCache = llModeCfg;
-    if (b.dataset.liuliMiniShell && previous.miniWindowWallpaper !== llModeCfg.miniWindowWallpaper)
-      renderWallpaper(llWpLast);
+    if (b.dataset.liuliMiniShell && !wallpaperPageHidden && (previous.miniWindowWallpaper !== llModeCfg.miniWindowWallpaper ||
+        previous.miniWindowBlur !== llModeCfg.miniWindowBlur)) {
+      syncMiniWallpaper(llWpLast);
+      applyWallpaperVisual(llWpLast);
+      miniPanel?.refresh();
+    }
     for (const panelSettings of llPanelSettings) Object.assign(panelSettings, llModeCfg);
     b.style.setProperty('--ll-material-blur', 'blur(' + llModeCfg.blur + 'px) saturate(1.6)');
     b.style.setProperty('--ll-material-opacity', String(llModeCfg.opacity));
@@ -5284,13 +5308,21 @@
     style.setProperty('--ll-mini-size', g.size);
     if (!body.dataset.liuliMiniWallpaper) body.dataset.liuliMiniWallpaper = '1';
   }
+  function applyWallpaperVisual(state, blur) {
+    if (wallpaperPageHidden) return;
+    // Mini blur replaces the chat image's blur. Keep its color adjustments,
+    // crop and source intact, including when previewing an uncommitted drag.
+    if (document.body.dataset.liuliMiniShell)
+      state = document.body.dataset.liuliMiniWallpaper ? { ...state, blur: blur ?? llModeCfg.miniWindowBlur } : null;
+    window.LiuliWallpaperTuning?.applyVisual(state);
+  }
   function renderWallpaper(state, reason) {
     llWpLast = state;
     // Route, storage and async callbacks can still arrive after pagehide.
     // Retain their latest state for pageshow without starting work or painting.
     if (wallpaperPageHidden) return;
     syncMiniWallpaper(state);
-    window.LiuliWallpaperTuning?.applyVisual(state);
+    applyWallpaperVisual(state);
     const el = ensureWallpaperStyle();
     if (window.LiuliVideoWallpaper) {
       window.LiuliVideoWallpaper.apply(document.body.dataset.liuliSuspended === '1' ? null : state).catch(error => {
@@ -5905,7 +5937,7 @@
       applySettings(settings, true);
     }, 'miniWindowWallpaper');
     const miniHint = document.createElement('small');
-    miniHint.textContent = '视频显示首帧。背景全透明时，向右拖动迷你窗的「背景透明度」滑条。';
+    miniHint.textContent = '在迷你窗顶部的设置里可切换壁纸、调节壁纸模糊度。背景完全透明时，请调高「背景透明度」。';
     mini.querySelector('span').appendChild(miniHint);
     let selectMode = false;
     let expanded = false;
@@ -7459,6 +7491,9 @@
       }
       syncActiveThemeCss();
       await Promise.all([paletteReady, wallpaperReady]);
+      // A pooled window can leave #/loading during the asynchronous bootstrap,
+      // before the host starts forwarding same-document route changes.
+      if (document.body.dataset.hash !== location.hash) window.dispatchEvent(new Event('liuli-route'));
       renderWallpaper(loadWallpaperState(), 'boot-ready');
       console.log('[theme] ready in ' + (Date.now() - started) + 'ms');
       markBootReady();

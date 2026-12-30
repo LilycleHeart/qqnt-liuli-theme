@@ -281,10 +281,14 @@ async function run(browser, dir) {
     await settings.setViewportSize({width,height:820});
     const metrics = await current.evaluate(node => {
       const name = node.querySelector('.liuli-wp-filename');
+      // The mini wallpaper toggle shares the fit row's styling. Each group
+      // must have one selection, regardless of its position in this card.
       return [node.scrollWidth <= node.clientWidth + 1,name.scrollWidth > name.clientWidth,
-        getComputedStyle(name).textOverflow,node.querySelectorAll('.liuli-wp-fit [aria-pressed=true]').length];
+        getComputedStyle(name).textOverflow,
+        node.querySelectorAll('[aria-label="壁纸适应模式"] [aria-pressed=true]').length,
+        node.querySelectorAll('[data-liuli-setting="miniWindowWallpaper"] [aria-pressed=true]').length];
     });
-    assert.deepEqual(metrics,[true,true,'ellipsis',1], 'Long filenames must not push controls offscreen at ' + width);
+    assert.deepEqual(metrics,[true,true,'ellipsis',1,1], 'Long filenames must not push controls offscreen at ' + width);
   }
   console.log('PASS responsive controls, cancellation, preview, keyboard crop, restore and removal');
   assert.equal(await second.evaluate(() => !!window.LiuliWallpaperEngine),true);

@@ -85,15 +85,23 @@ test('自定义seed只接受六位十六进制，旧配置默认继续壁纸取�
 
 test('迷你窗壁纸默认关闭，只接受布尔值，跨窗同步不触发消息重排或重复写入', () => {
   const h = harness({ chatStyle: 'tim', hideImageNames: true });
+  assert.equal(h.api.current().miniWindowBlur, 8);
+  for (const bad of [undefined, null, '1', true, NaN, Infinity, {}])
+    assert.equal(h.api.normalize({ miniWindowBlur: bad }).miniWindowBlur, 8);
+  for (const [value, expected] of [[-1, 0], [0, 0], [2.5, 3], [24, 24], [80, 24]])
+    assert.equal(h.api.normalize({ miniWindowBlur: value }).miniWindowBlur, expected);
   for (const bad of [undefined, null, 1, 'true', {}, false])
     assert.equal(h.api.normalize({ miniWindowWallpaper: bad }).miniWindowWallpaper, false);
-  h.api.apply({ ...h.api.current(), miniWindowWallpaper: true }, true);
+  h.api.apply({ ...h.api.current(), miniWindowWallpaper: true, miniWindowBlur: 13 }, true);
   const value = JSON.parse(h.writes.at(-1).value);
   assert.equal(value.miniWindowWallpaper, true);
+  assert.equal(value.miniWindowBlur, 13);
+  assert.equal(value.blur, 18, 'material blur stays independent');
   assert.equal(value.hideImageNames, true);
   assert.equal(h.panel.miniWindowWallpaper, true);
   h.listeners.get('storage')({ key: 'liuli-dsh-settings', newValue: JSON.stringify({ ...value, miniWindowWallpaper: false }) });
   assert.equal(h.panel.miniWindowWallpaper, false);
+  assert.equal(h.panel.miniWindowBlur, 13);
   assert.equal(h.writes.length, 1);
   assert.deepEqual(h.reflows, []);
 });
@@ -205,10 +213,15 @@ test('isMiniFishingWindow 识别路由、查询参数和 MiniFishing* 窗口名�
     getAttribute: k => attrs.get(k) || null
   };
   const listeners = new Map();
+  const lifecycle = [];
   const context = {
+    miniPanel: null,
+    syncMiniPanelPalette() {},
     location: { hash: '#/loading', pathname: '/renderer/index.html', search: '?auxWinWithIpc=1', protocol: 'app:' },
     document: { body },
-    window: { __liuliRouteScope: false, dispatchEvent() {} },
+    window: { __liuliRouteScope: false, dispatchEvent() {}, LiuliWallpaperTuning: {
+      watchMiniPanel() { lifecycle.push('mount'); return { dispose() { lifecycle.push('dispose'); } }; }
+    } },
     addEventListener: (name, fn) => listeners.set(name, fn),
     Event: class Event { constructor(t) { this.type = t; } },
     llWpLast: { src: 'data:image/png;base64,abc' },
@@ -239,7 +252,19 @@ test('isMiniFishingWindow 识别路由、查询参数和 MiniFishing* 窗口名�
   for (const h of ['#/toast-msg', '#/tray-notification']) {
     context.location.hash = h;
     assert.equal(context.api.isMini(), true, h);
+    listeners.get('liuli-route')();
   }
+  assert.deepEqual(lifecycle, []);
+  context.location.hash = '#/mini-fishing';
+  attrs.set('window-name', 'MiniFishingWindow');
+  listeners.get('hashchange')();
+  listeners.get('liuli-route')();
+  assert.deepEqual(lifecycle, ['mount']);
+  listeners.get('pagehide')();
+  listeners.get('pageshow')();
+  context.location.hash = '#/blank';
+  listeners.get('liuli-route')();
+  assert.deepEqual(lifecycle, ['mount', 'dispose', 'mount', 'dispose']);
   for (const rel of ['assets/liuli.css', 'assets/layout.css', 'assets/integration.css']) {
     const css = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
     assert(css.includes('#/toast-msg') && css.includes('#/tray-notification'), rel + ' missing transparent popup routes');

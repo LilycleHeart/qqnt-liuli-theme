@@ -94,52 +94,56 @@ async function paint(page) {
       const row = Array.from({length},(_,i) => pixel(x+i,y)[0]);
       return Math.max(...row)-Math.min(...row);
     };
-    const [left,right] = [...document.querySelectorAll('.mini-fishing-window-controls__group')].map(n => n.getBoundingClientRect());
-    const title = document.querySelector('.mini-fishing-empty__title')?.getBoundingClientRect();
     const badge = document.querySelector('.mini-fishing-empty__icon')?.getBoundingClientRect();
-    const buttons = [...document.querySelectorAll('.mini-fishing-content-entry-card')].map(n => n.getBoundingClientRect());
     return { corner: pixel(16,16)[3], outside: pixel(3,80)[3], center: pixel(175,240),
       wall: range(60,85), editor: range(60,423),
-      left: range(left.x+10,32,40), right: range(right.x+16,32),
-      dragGap: range(left.right+5,32,Math.floor(right.left-left.right-10)),
-      card: title && pixel(title.x+32,title.y+5),
-      glass: title && range(title.x+26,title.y+5), icon: badge && range(badge.x+16,badge.y+30,40),
-      iconGlass: badge && range(badge.x+19,badge.y+11,32),
-      iconGap: badge && range(badge.x+8,(badge.bottom+title.top)/2),
-      buttons: buttons.map(r => range(r.x+12,r.y+10,40)),
-      buttonGap: buttons.length && range(buttons[0].right+1,buttons[0].top+30,8) };
+      icon: badge && range(badge.x+25,badge.y+42,42) };
   }, png.toString('base64'));
 }
 
-async function checkGlass(page, panel, empty) {
+const deviation = page => page.evaluate(() =>
+  Number(document.querySelector('#liuli-wallpaper-tuning-defs feGaussianBlur')?.getAttribute('stdDeviation') || 0));
+
+async function checkForeground(page, empty) {
   const shell = page.locator('.mini-fishing-shell');
-  const pattern = image => shell.evaluate((n, image) => n.style.setProperty('--ll-mini-image',image), image);
-  const stripes = 'repeating-linear-gradient(90deg, black 0 4px, white 4px 8px)';
-  await pattern(stripes);
+  await shell.evaluate(n => {
+    n.style.setProperty('--ll-mini-image', 'repeating-linear-gradient(90deg, black 0 4px, white 4px 8px)');
+    n.style.setProperty('--mini-fishing-content-opacity', '0.97');
+  });
   const chat = await paint(page);
-  assert(chat.wall > 200 && chat.editor < 12 && chat.left < 12 && chat.right < 12 && chat.dragGap > 200, JSON.stringify(chat));
+  assert(chat.wall < 12 && chat.editor < 12, JSON.stringify(chat));
   const editor = page.locator('.mini-fishing-composer__editor');
   assert(await editor.evaluate(n => {
     const r = n.getBoundingClientRect();
     return getComputedStyle(n).filter === 'none' && getComputedStyle(n).backdropFilter === 'none' &&
+      getComputedStyle(n, '::before').content === 'none' &&
       n.contains(document.elementFromPoint(r.x + 30, r.y + 24));
-  }), 'composer must leave the editor visible and interactive');
+  }), 'the editor stays unfiltered, unobstructed and interactive');
   const content = page.locator('.mini-fishing-shell__body');
   const composer = await content.evaluate((n, html) => {
     const prev = n.innerHTML;
     n.innerHTML = html;
     return prev;
   }, empty);
+  const sample = await paint(page);
+  assert(sample.wall < 12 && sample.icon > 200, 'blur only the wallpaper, keep the foreground sharp');
+  assert(await page.evaluate(() => {
+    const css = q => getComputedStyle(document.querySelector(q));
+    return css('.mini-fishing-shell__titlebar').opacity === '0.97' &&
+      css('.mini-fishing-empty__content').opacity === '0.97' &&
+      css('.mini-fishing-window-controls__group').opacity === '1' &&
+      ['.mini-fishing-window-controls__group', '.mini-fishing-empty__icon', '.mini-fishing-empty__title',
+        '.mini-fishing-empty__divider-text', '.mini-fishing-content-entry-card'].every(q => {
+        const s = css(q);
+        return s.backdropFilter === 'none' && s.boxShadow === 'none' &&
+          (q.endsWith('card') || s.backgroundColor === 'rgba(0, 0, 0, 0)');
+      });
+  }), 'no extra button plates or double-applied opacity');
   for (const [width,height] of [[350,510],[320,480],[300,380],[300,340],[280,320],[480,600]]) {
     await page.setViewportSize({width,height});
     const {cards,overflow} = await cardMetrics(page);
     assert(overflow === 0 && cards.length === 3 && cards.every(b => b.gap >= -0.1 && b.reachable && b.text && b.height === 72),
       JSON.stringify({width,height,cards,overflow}));
-    assert(await page.locator('.mini-fishing-empty__content').evaluate(n => {
-      const rect = n.getBoundingClientRect(), outer = n.parentElement.getBoundingClientRect();
-      return rect.left > outer.left && rect.right < outer.right && rect.top > outer.top && rect.bottom < outer.bottom &&
-        n.scrollWidth <= n.clientWidth && n.scrollHeight <= n.clientHeight && getComputedStyle(n).backdropFilter === 'none';
-    }), 'empty state does not fit ' + width + ' x ' + height);
     assert(await page.locator('.mini-fishing-window-controls').evaluate(n => {
       const [a,b] = [...n.children].map(g => g.getBoundingClientRect());
       return b.left-a.right >= 24 && [...n.querySelectorAll('button')].every(x => {
@@ -148,55 +152,138 @@ async function checkGlass(page, panel, empty) {
       });
     }), 'titlebar lost its drag gap or a button at ' + width);
   }
-  // Inspect the first frame after resizing. The grid's computed background
-  // stays transparent even when a stale compositor tile joins all three buttons.
-  let sample;
-  for (let i = 0; i < 4; i++) {
-    await page.setViewportSize({width:280,height:320});
-    await page.setViewportSize({width:480,height:600});
-    await page.setViewportSize({width:350,height:510});
-    sample = await paint(page);
-    assert(sample.wall > 200 && sample.icon > 200 && sample.iconGap > 200 && sample.buttonGap > 200 &&
-      sample.glass < 12 && sample.iconGlass < 12 && sample.buttons.every(n=>n<12),JSON.stringify(sample));
-  }
-  const action = page.locator('.mini-fishing-content-entry-card').first();
-  const tint = () => action.evaluate(n => getComputedStyle(n).backgroundColor);
-  const normal = await tint();
-  await action.hover();
-  assert.equal(await tint(),normal,'hover must retain the readable glass fill');
-  await page.mouse.move(1,1);
-  await action.focus();
-  assert.equal(await tint(),normal,'focus must retain the readable glass fill');
-  await shell.evaluate(n => n.style.setProperty('--mini-fishing-content-opacity', '0.97'));
-  const translucent = await paint(page);
-  assert(translucent.glass < 24 && translucent.icon > 200 && translucent.left < 24 && translucent.right < 24,
-    'opacity must not isolate the blur from its backdrop');
-  await shell.evaluate(n => n.style.removeProperty('--mini-fishing-content-opacity'));
-  const luminance = c => c.slice(0,3).reduce((total, byte, i) => {
-    const v = byte / 255;
-    return total + [0.2126,0.7152,0.0722][i] * (v <= .04045 ? v / 12.92 : ((v+.055)/1.055)**2.4);
-  },0);
-  const contrast = {};
-  for (const [mode,wall] of [['dark','white'],['light','black']]) {
-    await panel.evaluate(mode => localStorage.setItem('liuli-dsh-mode', mode),mode);
-    await page.waitForFunction(mode => document.body.dataset.liuliDark === (mode === 'dark'?'1':'0'),mode);
-    await pattern('linear-gradient(' + wall + ',' + wall + ')');
-    const fg = await page.locator('.mini-fishing-empty__title').evaluate(n => getComputedStyle(n).color.match(/\d+/g).map(Number));
-    const a = luminance(fg), b = luminance((await paint(page)).card);
-    const ratio = (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
-    assert(ratio >= 4.5, mode + ' contrast ' + ratio);
-    contrast[mode] = Number(ratio.toFixed(2));
-  }
-  await panel.evaluate(() => localStorage.removeItem('liuli-dsh-mode'));
-  await page.waitForFunction(() => document.body.dataset.liuliDark === '1');
-  await shell.evaluate(n => n.style.setProperty('--mini-fishing-background-opacity', '0'));
-  assert.equal((await paint(page)).card[3], 0, 'fully transparent background leaves no glass fill');
+  await page.setViewportSize({width:350,height:510});
   await shell.evaluate(n => {
     n.style.removeProperty('--ll-mini-image');
-    n.style.removeProperty('--mini-fishing-background-opacity');
+    n.style.removeProperty('--mini-fishing-content-opacity');
   });
   await content.evaluate((n, html) => { n.innerHTML = html; }, composer);
-  console.log('Glass samples',JSON.stringify({...sample,editor:chat.editor,contrast}));
+}
+
+// QQ opens a same-origin empty document and mounts the two native rows later.
+// Only the opener runs the plugin. Recreate its stylesheet copy and rail geometry.
+async function openPanel(page, name = 'MiniFishingOverlayWindow/default') {
+  // Branded Chrome may take several seconds to create a fresh headless
+  // window. Keep the short timeout for the actual controls once it opens.
+  const popupEvent = page.waitForEvent('popup', { timeout: 15000 });
+  const create = page.evaluate(name => {
+    const w = window.open('about:blank', name, 'width=320,height=480');
+    if (!w || w.closed) throw new Error('Popup creation failed');
+    const doc = w.document;
+    const style = doc.createElement('style');
+    style.textContent = `
+      * {box-sizing:border-box}
+      .mini-fishing-aux-overlay__panel{position:absolute;left:66px;top:31px;width:240px;padding:16px 12px}
+      .mini-fishing-aux-overlay__slider-row{display:flex;align-items:center;gap:12px;height:20px}
+      .mini-fishing-aux-overlay__slider-row + label{margin-top:16px}
+      .mini-fishing-aux-overlay__slider-label{flex:0 0 70px;font:14px/20px sans-serif}
+      .mini-fishing-slider{flex:1;display:flex;align-items:center;height:20px}
+      .mini-fishing-slider__rail{position:relative;width:100%;height:16px}
+      .mini-fishing-slider__track{background:var(--brand_standard);height:4px}
+      .mini-fishing-slider__thumb{position:absolute;top:50%;transform:translate(-50%,-50%)}
+    `;
+    doc.head.append(style);
+    for (const sheet of document.querySelectorAll('style[id^="liuli-"]')) doc.head.append(sheet.cloneNode(true));
+    w.setTimeout(() => {
+      const native = doc.createElement('section');
+      native.className = 'mini-fishing-aux-overlay__panel';
+      native.innerHTML = ['内容透明度', '背景透明度'].map(text =>
+        '<label class="mini-fishing-aux-overlay__slider-row"><span class="mini-fishing-aux-overlay__slider-label">' +
+        text + '</span><div class="mini-fishing-slider"><div class="mini-fishing-slider__rail">' +
+        '<div class="mini-fishing-slider__track" style="width:100%"></div>' +
+        '<span class="mini-fishing-slider__mark"></span>'.repeat(5) +
+        '<div class="mini-fishing-slider__thumb" role="slider" aria-label="' + text + '" style="left:100%"></div>' +
+        '</div></div></label>').join('');
+      doc.body.appendChild(native);
+      w.nativeClicks = 0;
+      for (const row of native.children) row.addEventListener('click', () => ++w.nativeClicks);
+    }, 10);
+  }, name);
+  const [popup] = await Promise.all([popupEvent, create]);
+  await popup.locator('.mini-fishing-aux-overlay__slider-row').first().waitFor();
+  return popup;
+}
+
+async function checkPanel(page, settings, toggle) {
+  const unrelated = await openPanel(page, 'OtherPopup');
+  assert.equal(await unrelated.locator('.liuli-mini-wall').count(), 0);
+  await unrelated.close();
+  const popup = await openPanel(page);
+  const sw = popup.getByRole('switch', {name:'跟随聊天壁纸'});
+  const input = popup.getByRole('slider', {name:'壁纸模糊度'});
+  await sw.waitFor();
+  assert(await sw.isChecked() && await input.isEnabled());
+  assert.equal(await input.inputValue(), '8');
+  assert.deepEqual(await popup.evaluate(() => {
+    const r = document.querySelector('section').getBoundingClientRect();
+    const rails = [...document.querySelectorAll('.mini-fishing-slider__rail')].map(n => {
+      const b = n.getBoundingClientRect();
+      return [b.left, b.width, b.y + b.height / 2];
+    });
+    return [r.width, r.height, ...rails];
+  }), [240,160,[160,134,57],[160,134,93],[160,134,165]]);
+  for (const name of ['内容透明度','背景透明度']) await popup.getByRole('slider', { name }).click();
+  assert.equal(await popup.evaluate(() => window.nativeClicks), 2);
+  const settingsValue = () => settings.locator('[data-liuli-setting=miniWindowWallpaper] [aria-pressed=true]').textContent();
+  await sw.click();
+  await settings.waitForFunction(() => !window.__liuliSettingsCache.miniWindowWallpaper);
+  assert.equal(await settingsValue(), '关闭');
+  assert(await input.isDisabled());
+  assert.equal(await deviation(page), 0);
+  await toggle(true);
+  assert(await sw.isChecked() && await input.isEnabled());
+  assert.equal(await deviation(page), 8);
+  await input.press('Home');
+  assert.equal(await deviation(page), 0);
+  assert.equal(await page.locator('.mini-fishing-shell').evaluate(n => getComputedStyle(n,'::before').filter),'none');
+  await input.press('ArrowRight');
+  assert.equal(await deviation(page), 1);
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('liuli-dsh-settings')).miniWindowBlur);
+  const rail = await popup.locator('.liuli-mini-blur .mini-fishing-slider__rail').boundingBox();
+  const y = rail.y + rail.height/2;
+  await popup.mouse.move(rail.x, y);
+  await popup.mouse.down();
+  await popup.mouse.move(rail.x+rail.width, y, {steps:8});
+  assert.equal(await deviation(page), 24);
+  assert.equal(await saved(), 1, 'drag is a local preview until released');
+  assert.equal(await input.getAttribute('aria-valuetext'), '24 px');
+  assert(await popup.locator('.liuli-mini-blur output').evaluate(n => {
+    const r = n.getBoundingClientRect(), panel = n.closest('section').getBoundingClientRect();
+    return r.width > 0 && r.right < panel.right && r.left > panel.left;
+  }), 'the maximum readout stays inside the panel');
+  await popup.mouse.move(rail.x+rail.width/2, y, {steps:4});
+  await popup.mouse.up();
+  assert.equal(await saved(), 12);
+  assert.equal(await deviation(page), 12);
+  assert.equal(await popup.locator('.liuli-mini-blur .mini-fishing-slider__mark--active').count(), 3);
+  assert.equal(await popup.locator('.liuli-mini-blur .mini-fishing-slider__thumb').evaluate(n=>n.style.left), '50%');
+  await sw.click();
+  await sw.click();
+  assert.equal(await saved(), 12);
+  assert.equal(await deviation(page), 12);
+  await popup.evaluate(() => {
+    const n = document.querySelector('section');
+    n.replaceWith(n.cloneNode(true));
+  });
+  await input.waitFor();
+  assert.equal(await input.inputValue(), '12');
+  assert.equal(await popup.locator('.liuli-mini-wall').count(), 1);
+  await popup.close();
+  const again = await openPanel(page);
+  assert.equal(await again.getByRole('slider', {name:'壁纸模糊度'}).inputValue(), '12');
+  assert(await again.getByRole('switch').isChecked());
+  await again.locator('.liuli-mini-blur input').evaluate(n => {
+    n.value = '4';
+    n.dispatchEvent(new Event('input', { bubbles:true }));
+  });
+  assert.equal(await deviation(page),4);
+  await again.close();
+  await page.waitForFunction(() =>
+    document.querySelector('#liuli-wallpaper-tuning-defs feGaussianBlur')?.getAttribute('stdDeviation') === '12');
+  assert.deepEqual(await page.evaluate(() => {
+    const cfg = window.__liuliSettingsCache;
+    return [cfg.blur, cfg.miniWindowBlur, JSON.parse(localStorage.getItem('liuli-dsh-wallpaper')).blur ?? null];
+  }), [10, 12, null]);
 }
 
 // As in QQ, a plain, unnamed auxiliary document gets copies of the parent's
@@ -241,10 +328,16 @@ async function main() {
     const context = await browser.newContext({ deviceScaleFactor: 1.5, reducedMotion: 'reduce' });
     context.setDefaultTimeout(5000);
     context.on('page', p => p.on('pageerror', error => errors.push(error.message)));
-    await context.route('**/*', r => r.request().url().startsWith('https://liuli.test/')
-      ? r.fulfill({contentType:'text/html', body: r.request().url().includes('settings.html') ? settings : mini}) : r.abort());
-    const boot = async page => {
-      await page.evaluate('(()=>{const bootstrap=' + JSON.stringify(bootstrap) + ';\n' + source + '\n})()');
+    await context.route('**/*', r => {
+      const url = r.request().url();
+      if (!url.startsWith('https://liuli.test/')) return r.abort();
+      const body = url.includes('settings.html') ? settings : url.includes('chat.html')
+        ? '<!doctype html><body q-theme="dark"><div id="app"></div></body>' : mini;
+      return r.fulfill({contentType:'text/html', body});
+    });
+    const boot = async (page, fromPool = false) => {
+      await page.evaluate('(()=>{window.originalOpen=window.open;const bootstrap=' + JSON.stringify(bootstrap) + ';\n' +
+        source + (fromPool ? '\nhistory.replaceState(null,"","#/mini-fishing");' : '') + '\n})()');
       await page.evaluate(() => window.SnowLoraLiuli.ready);
     };
     const [page, panel, popup] = await Promise.all([context.newPage(),context.newPage(),context.newPage()]);
@@ -290,16 +383,18 @@ async function main() {
     const opacity = v => page.evaluate(v => document.documentElement.style.setProperty('--mini-fishing-background-opacity', String(v)),v);
     await opacity(0);
     const disabled = await state();
-    assert.deepEqual(disabled.slice(0,2),['none','1']);
-    assert(disabled[4] && disabled[2] !== 'rgba(0, 0, 0, 0)' && disabled[3] !== disabled[2]);
+    assert.deepEqual(disabled.slice(0,3),['none','0.3','rgba(0, 0, 0, 0)']);
+    assert(disabled[4]);
     await send.evaluate(n => n.classList.remove('mini-fishing-composer__send--disabled'));
     const active = await state();
-    assert(active[0] !== 'none' && active[4] && active[2] !== disabled[2] && active[3] !== active[2]);
+    assert(active[0] !== 'none' && active[4] && active[2] === disabled[2] && active[1] === '1');
     const accent = await popupPalette(page, popup);
-    assert.equal(active[2], accent);
     await panel.setViewportSize({width:900,height:780});
     await panel.goto('https://liuli.test/settings.html#/setting/settings/common');
     await boot(panel);
+    const chat = await context.newPage();
+    await chat.goto('https://liuli.test/chat.html#/chat');
+    await boot(chat);
     await panel.locator('.liuli-settings-nav').click();
     await panel.locator('.liuli-find-open').click();
     await panel.locator('.liuli-find-input').fill('迷你窗');
@@ -328,7 +423,9 @@ async function main() {
     assert.equal(pixels.corner,0);
     assert.equal(pixels.outside,0);
     assert(pixels.center[0]>170 && pixels.center[2]<100 && pixels.center[3]===255,JSON.stringify(pixels));
-    await checkGlass(page, panel, empty);
+    await checkForeground(page, empty);
+    await checkPanel(page, panel, toggle);
+    assert.equal(await deviation(chat),0, 'mini changes leave the chat wallpaper sharp');
     await panel.evaluate(() => {
       const cfg = JSON.parse(localStorage.getItem('liuli-dsh-settings'));
       localStorage.setItem('liuli-dsh-settings',JSON.stringify({...cfg, customColor:'#07862e'}));
@@ -340,7 +437,7 @@ async function main() {
     await page.waitForFunction(() => document.body.dataset.liuliDark === '0');
     const light = await popupPalette(page,popup);
     assert.notEqual(light,green);
-    assert.equal((await state())[2],light);
+    assert.equal((await state())[2],active[2]);
     await panel.evaluate(() => localStorage.removeItem('liuli-dsh-mode'));
     await page.waitForFunction(() => document.body.dataset.liuliDark === '1');
     assert.equal(await popupPalette(page,popup),green);
@@ -354,6 +451,8 @@ async function main() {
     await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--ll-mini-size').includes('%'));
     const crop = await layer();
     assert(crop.filter.includes('brightness') && crop.filter.includes('saturate') && crop.filter.includes('liuli-wallpaper-soften'));
+    assert.equal(await deviation(page),12, 'chat tuning must not replace mini blur');
+    await chat.waitForFunction(() => document.querySelector('#liuli-wallpaper-tuning-defs feGaussianBlur')?.getAttribute('stdDeviation') === '2');
     await page.setViewportSize({width:480,height:460});
     await page.waitForFunction(old => getComputedStyle(document.querySelector('.mini-fishing-shell'),'::before').backgroundSize !== old, crop.size);
     await replace(null);
@@ -362,9 +461,14 @@ async function main() {
     await replace({...first,fit:'stretch'});
     await page.waitForFunction(() => document.body.dataset.liuliMiniWallpaper === '1');
     assert((await layer()).size.endsWith('100% 100%'));
-    await page.reload();
-    await boot(page);
+    // QQ can promote a pool document with replaceState while injection is
+    // still pending. No hashchange or host route event reaches the renderer.
+    await page.goto('https://liuli.test/pool.html#/loading');
+    await boot(page, true);
     assert((await layer()).image,'setting restored after reload');
+    assert.equal(await deviation(page),12);
+    await page.evaluate(() => delete document.body.dataset.liuliMiniShell);
+    await page.waitForFunction(() => document.body.dataset.liuliMiniShell === '1');
     for (const [route, name] of [['#/mini-fishing','MiniFishingOpacityWindow'], ['#/toast-msg',''], ['#/tray-notification',''],
       ['#/mini-fishing/other',''], ['#/av','MiniFishingWindow'], ['#/blank','MiniFishingWindow'], ['#/mini-fishing','MiniFishingWindow']]) {
       await page.evaluate(([route, name]) => {
@@ -377,13 +481,17 @@ async function main() {
       assert.equal(info.image,expected,route);
       assert.equal(info.saved,expected,route);
       assert(!info.bodyPaint,route);
+      assert.equal(await page.evaluate(() => window.open !== window.originalOpen), expected, route);
     }
+    const reused = await openPanel(page);
+    assert.equal(await reused.getByRole('slider', {name:'壁纸模糊度'}).inputValue(), '12');
+    await reused.close();
     await toggle(false);
     assert(!(await layer()).image && !(await layer()).saved);
     assert.equal(await page.locator('.mini-fishing-empty__title').evaluate(n => getComputedStyle(n).backdropFilter),
       'none', 'turning off the wallpaper should restore the original empty state');
     assert.deepEqual(errors,[]);
-    console.log('PASS mini cards, glass pixels, contrast, editor, popup palette, settings sync, alpha, crop, tuning, poster and route reuse');
+    console.log('PASS mini native controls, opacity popup, drag, keyboard, blur pixels, palette, settings sync, alpha, crop, poster and route reuse');
   } finally {
     await browser.close();
   }

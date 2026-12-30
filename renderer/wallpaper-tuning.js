@@ -61,6 +61,117 @@
     if (sheet.textContent !== css) sheet.textContent = css;
   }
 
+  // QQ creates a same-origin about:blank window, then mounts its opacity
+  // panel there. The child only receives copied styles, never the renderer.
+  function watchMiniPanel({ read, save, preview }) {
+    const original = window.open;
+    let active = true;
+    let current = null;
+    function attach(popup) {
+      if (popup.opener !== window || popup.location.href !== 'about:blank') return;
+      const doc = popup.document;
+      if (current?.doc === doc) return;
+      current?.close();
+      let controls;
+      const mountPanel = () => {
+        if (controls?.root.isConnected) return;
+        if (controls?.pending()) preview();
+        controls = null;
+        const panel = doc.querySelector('.mini-fishing-aux-overlay__panel');
+        const rail = panel?.querySelector('.mini-fishing-slider__rail');
+        if (!rail) return;
+        panel.querySelector('.liuli-mini-wall')?.remove();
+        controls = miniControls(panel, rail, read, save, preview);
+      };
+      const observer = new MutationObserver(mountPanel);
+      function close() {
+        observer.disconnect();
+        popup.removeEventListener('pagehide', close);
+        controls?.root.remove();
+        if (current?.doc === doc) current = null;
+        if (controls?.pending()) preview();
+      }
+      current = { doc, close, refresh: () => controls?.refresh() };
+      popup.addEventListener('pagehide', close);
+      observer.observe(doc, { childList: true, subtree: true });
+      mountPanel();
+    }
+    function open(...args) {
+      const popup = Reflect.apply(original, this, args);
+      if (active && popup && (!args[0] || args[0] === 'about:blank') && typeof args[1] === 'string' &&
+          /^MiniFishingOverlayWindow(?:\/|$)/.test(args[1])) {
+        // A blocked or already navigated popup must not affect QQ's open().
+        try { attach(popup); } catch (error) { console.warn('[theme] mini panel:', error); }
+      }
+      return popup;
+    }
+    window.open = open;
+    return {
+      refresh: () => current?.refresh(),
+      dispose() {
+        active = false;
+        if (window.open === open) window.open = original;
+        current?.close();
+      }
+    };
+  }
+
+  function miniControls(panel, rail, read, save, preview) {
+    const root = panel.ownerDocument.createElement('div');
+    root.className = 'liuli-mini-wall';
+    root.innerHTML =
+      '<label class="liuli-mini-toggle">跟随聊天壁纸<input type="checkbox" role="switch"></label>' +
+      '<label class="liuli-mini-blur"><span>壁纸模糊度</span><span class="mini-fishing-slider">' +
+      '<input type="range" min="0" max="24" step="1" aria-label="壁纸模糊度">' +
+      '<output aria-hidden="true"></output></span></label>';
+    const toggle = root.querySelector('[type=checkbox]');
+    const input = root.querySelector('[type=range]');
+    const value = root.querySelector('output');
+    // Reuse QQ's scoped rail and tick styles, without copying its listeners.
+    // A real range input handles capture, keyboard steps and accessible values.
+    const copy = rail.cloneNode(true);
+    const track = copy.querySelector('.mini-fishing-slider__track');
+    const thumb = copy.querySelector('.mini-fishing-slider__thumb');
+    const marks = copy.querySelectorAll('.mini-fishing-slider__mark');
+    if (track && thumb) {
+      copy.setAttribute('aria-hidden', 'true');
+      copy.classList.remove('mini-fishing-slider__rail--dragging');
+      thumb.removeAttribute('role');
+      thumb.removeAttribute('tabindex');
+      thumb.removeAttribute('aria-label');
+      input.before(copy);
+    }
+    function display() {
+      const blur = input.valueAsNumber;
+      const percent = blur / Number(input.max) * 100 + '%';
+      if (track && thumb) {
+        track.style.width = thumb.style.left = percent;
+        marks.forEach((mark, i) => mark.classList.toggle('mini-fishing-slider__mark--active',
+          blur * (marks.length - 1) >= i * Number(input.max)));
+      }
+      // The rightmost tick is just 12px from the edge of QQ's popup.
+      value.style.left = 'min(' + percent + ', 100% - 10px)';
+      value.value = blur + ' px';
+      input.setAttribute('aria-valuetext', value.value);
+    }
+    function refresh() {
+      const cfg = read();
+      toggle.checked = cfg.miniWindowWallpaper;
+      input.disabled = !toggle.checked;
+      input.value = cfg.miniWindowBlur;
+      display();
+    }
+    toggle.addEventListener('change', () => save({ miniWindowWallpaper: toggle.checked }));
+    input.addEventListener('input', () => {
+      display();
+      preview(input.valueAsNumber);
+    });
+    input.addEventListener('change', () => save({ miniWindowBlur: input.valueAsNumber }));
+    refresh();
+    panel.appendChild(root);
+    return { root, refresh, pending: () => input.valueAsNumber !== read().miniWindowBlur };
+  }
+
   function mount(parent, { read, apply }) {
     const box = document.createElement('details');
     box.className = 'liuli-wall-tuning';
@@ -218,5 +329,5 @@
     return { refresh };
   }
 
-  window.LiuliWallpaperTuning = Object.freeze({ applyVisual, mount });
+  window.LiuliWallpaperTuning = Object.freeze({ applyVisual, mount, watchMiniPanel });
 })();
