@@ -432,17 +432,40 @@
     for (const type of ['mouseenter', 'mouseover', 'mousemove', 'pointerenter', 'pointerover', 'pointermove'])
       toolbar.addEventListener(type, onHover, { capture: true, passive: true, signal });
   }
-  function bindDockPages(content, toolbar, signal) {
-    const view = () => content.querySelector(':scope > .container-content-view');
-    const active = () => toolbar.querySelector('.sidebar__nav > .nav-item[aria-pressed="true"]');
-    let page = view(), tab = active(), slide, highlight;
+  // Primary navigation belongs to the main shell. The wide sidebar can be
+  // floating or pinned and exists even when the classic dock is disabled.
+  let pages = null;
+  function syncMainPages(content, sidebar, wide) {
+    if (pages && pages.content === content && pages.sidebar === sidebar && pages.wide === wide) return;
+    pages?.dispose();
+    pages = content && sidebar ? bindMainPages(content, sidebar, wide) : null;
+  }
+  function bindMainPages(content, sidebar, wide) {
+    const view = () => {
+      const panels = content.querySelectorAll(':scope > .container-content-view');
+      if (panels.length < 2) return panels[0];
+      return [...panels].find(el => !el.hidden && el.style.display !== 'none' && el.getClientRects().length);
+    };
+    const active = () => sidebar.querySelector('.sidebar__nav > .nav-item[aria-pressed="true"]');
+    let page = view(), tab = active();
+    const running = new Set();
     const stop = () => {
-      slide?.cancel();
-      highlight?.cancel();
+      for (const animation of running) animation.cancel();
+      running.clear();
+    };
+    const play = (node, frames, duration) => {
+      if (!node) return;
+      const animation = window.LiuliMotion.play(node, frames, {
+        duration, easing: 'cubic-bezier(.22, 1, .36, 1)'
+      });
+      if (!animation) return;
+      running.add(animation);
+      const release = () => running.delete(animation);
+      animation.finished.then(release, release);
     };
     // QQ replaces the page and updates aria-pressed in either order. Pair the
     // two changes once, without watching lists, badges or repeated route events.
-    const observer = new MutationObserver(() => {
+    function sync() {
       const next = active(), panel = view();
       if (!next || !panel) return;
       if (!page || !tab) { page = panel; tab = next; return; }
@@ -451,39 +474,57 @@
       page = panel;
       tab = next;
       const motion = window.LiuliMotion;
-      if (!motion || motion.reduced || document.hidden || signal.aborted ||
+      if (!motion || motion.reduced || document.hidden || !content.isConnected ||
           navKey(norm(labelOf(from))) === navKey(norm(labelOf(next)))) return;
-      // Use the configured display order, including folded shortcuts.
+      // The wide rail follows its native vertical order. The classic grid
+      // uses the configured display order, including folded shortcuts.
       const order = node => Number(node.style.getPropertyValue('--liuli-nav-order'));
-      const direction = order(next) < order(from) ? -1 : 1;
+      const backwards = wide ? !!(from.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_PRECEDING) :
+        order(next) < order(from);
+      const direction = backwards ? -1 : 1;
       const mask = next.querySelector('.tab-item-mask.is-active');
       const visible = node => node.dataset.liuliNavSlot === 'fixed' ||
         (node.dataset.liuliNavSlot === 'extra' && content.dataset.liuliBottomNav === 'expanded');
-      const travel = mask && visible(from) && visible(next);
+      const travel = mask && (wide || (visible(from) && visible(next)));
       const start = travel && from.querySelector('.tab-item-mask')?.getBoundingClientRect();
       const end = travel && next.getBoundingClientRect();
       stop();
-      const easing = 'cubic-bezier(.22, 1, .36, 1)';
-      // Fade the glass card itself. Fading its parent isolates the backdrop
-      // and makes the wallpaper lose its blur during the transition.
-      const card = panel.querySelector('.recent-contact, .contact-layout__left-area > .contact') || panel;
-      slide = motion.play(card, [
-        { translate: direction * 24 + 'px 0', opacity: .48 },
-        { translate: 'none', opacity: 1 }
-      ], { duration: 260, easing });
+      const card = panel.querySelector('.recent-contact, .contact-layout__left-area > .contact');
+      if (wide) {
+        // Move both columns as one, including content QQ mounts a frame later.
+        // Fading the whole view would isolate every descendant backdrop filter.
+        play(panel, [{ translate: '0 ' + direction * 32 + 'px' }, { translate: 'none' }], 300);
+        const fade = [{ opacity: .38 }, { opacity: 1 }];
+        play(card, fade, 230);
+        const main = panel.querySelector('.two-col-layout__main');
+        for (const part of main?.querySelectorAll('.chat-header, .chat-msg-area, .group-box, .profile__body, .sys-notify') || [])
+          play(part, fade, 230);
+      } else {
+        play(card || panel, [
+          { translate: direction * 24 + 'px 0', opacity: .48 },
+          { translate: 'none', opacity: 1 }
+        ], 260);
+      }
       if (start?.width && end?.width) {
         // Moving the native mask preserves QQ's icons, unread badges and hits.
         const x = start.left - end.left + (start.width - end.width) / 2;
         const y = start.top - end.top + (start.height - end.height) / 2;
-        highlight = motion.play(mask, [
-          { translate: x + 'px ' + y + 'px', opacity: .22 },
-          { translate: 'none' }
-        ], { duration: 240, easing });
+        play(mask, [
+          { translate: x + 'px ' + y + 'px', opacity: .22, pointerEvents: 'none' },
+          { translate: 'none', pointerEvents: 'none' }
+        ], 240);
       }
-    });
+    }
+    const observer = new MutationObserver(sync);
     observer.observe(content, { childList: true });
-    observer.observe(toolbar, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
-    signal.addEventListener('abort', () => { observer.disconnect(); stop(); }, { once: true });
+    observer.observe(sidebar, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
+    // Also recheck cached panels when QQ flips their visibility in place.
+    window.addEventListener('liuli-route', sync);
+    return { content, sidebar, wide, dispose() {
+      observer.disconnect();
+      window.removeEventListener('liuli-route', sync);
+      stop();
+    } };
   }
   function mountDock(content, toolbar) {
     // The native navigation overflow menu is a direct child of body, outside
@@ -502,7 +543,6 @@
     changes.observe(toolbar, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'hidden'] });
     dock = { content, toolbar, toggle, events, resize, changes, items: [] };
     bindDockClicks(toolbar, events.signal);
-    bindDockPages(content, toolbar, events.signal);
     toolbar.addEventListener('contextmenu', event => {
       if (event.ctrlKey || event.defaultPrevented) return;
       event.preventDefault();
@@ -518,7 +558,7 @@
     }, capture);
   }
   function updateDock(cfg, list, tools) {
-    const shell = cfg.classicNavBottom ? document.querySelector('.global-container') : null;
+    const shell = document.querySelector('.global-container');
     if (shell !== watchedShell) {
       watchedShell = shell;
       shellObserver.disconnect();
@@ -527,9 +567,14 @@
         shellObserver.observe(document.body, { attributes: true, attributeFilter: ['data-liuli-scope'] });
       }
     }
-    const content = document.body.dataset.liuliScope === 'main' && shell?.classList.contains('container--narrow')
+    const wide = !!shell?.classList.contains('container--wide');
+    const classic = cfg.classicNavBottom && shell?.classList.contains('container--narrow');
+    const main = document.body.dataset.liuliScope === 'main' && (wide || classic)
       ? shell.querySelector(':scope > .container-content') : null;
-    const sidebar = content?.querySelector(':scope > .container-sidebar');
+    const rail = main?.querySelector(':scope > .container-sidebar');
+    syncMainPages(main, rail, wide);
+    const content = classic ? main : null;
+    const sidebar = classic ? rail : null;
     const toolbar = sidebar?.querySelector('.sidebar-wrapper') || sidebar?.querySelector('.sidebar-nav') || sidebar;
     if (dock && (dock.toolbar !== toolbar || !toolbar.contains(dock.toggle))) removeDock();
     const entries = toolbar ? list.filter(({ el }) => toolbar.contains(el) &&
