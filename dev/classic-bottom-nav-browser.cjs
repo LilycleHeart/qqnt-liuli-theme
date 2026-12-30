@@ -69,6 +69,17 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
       window.savedNodes = [...document.querySelectorAll('[data-id]')];
       window.clicks = [];
       window.hovered = [];
+      // QQ 9.9.36 measures the native vertical rail again on tab changes.
+      // A flattened rail reports zero even if the dock itself looks correct.
+      window.tabHeights = [];
+      const rail = document.querySelector('.sidebar__nav');
+      rail.addEventListener('click', event => {
+        const tab = event.target.closest('[data-id="0"],[data-id="1"]');
+        if (!tab) return;
+        tabHeights.push(rail.offsetHeight);
+        for (const node of savedNodes.slice(0, 2)) node.setAttribute('aria-pressed', String(node === tab));
+        savedNodes[1].setAttribute('aria-label', tab === savedNodes[1] ? '联系人' : '联系人 1个通知');
+      });
       for (const node of savedNodes) {
         node.addEventListener('click', e => clicks.push([node.dataset.id, e.isTrusted]));
         for (const type of ['mouseenter', 'mouseover', 'mousemove', 'pointerenter', 'pointerover', 'pointermove'])
@@ -92,6 +103,9 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     await settings.evaluate(() => { LiuliLayout.installLayout(); LiuliLayout.buildLayoutControls(document.querySelector('#settings')); });
     const nav = settings.locator('.liuli-mode-row').filter({ hasText: '经典模式导航栏' });
     await nav.getByText('底部', { exact: true }).click();
+    // Keep the window being exercised visible. Branded browsers throttle
+    // animation frames in the other tab, including pointer stability checks.
+    await main.bringToFront();
     await toggle.waitFor();
     const check = async (count, open = false) => {
       await main.waitForFunction(n => document.querySelectorAll('[data-liuli-nav-slot=fixed]').length === n, count);
@@ -100,15 +114,42 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
       assert.equal(rect.width, list.width);
       assert.equal(rect.y + rect.height, main.viewportSize().height - 8);
       assert(list.y + list.height <= rect.y, 'Dock must reserve its own space');
-      assert.equal(rect.height, open ? 88 : 48);
+      const extra = main.locator('[data-liuli-nav-slot="extra"]');
+      const extraRows = open ? Math.ceil(await extra.count() / (count + 1)) : 0;
+      assert.equal(rect.height, 48 + 40 * extraRows);
       const points = await fixed.evaluateAll(nodes => nodes.map(node => {
         const r = node.getBoundingClientRect();
         return [r.left, r.top, node.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))];
       }));
       assert(points.every(p => p[2] && Math.abs(p[1] - points[0][1]) <= 2));
       assert.equal(new Set(points.map(p => Math.round(p[0]))).size, count);
+      if (open) {
+        const cells = await extra.evaluateAll(nodes => nodes.map(node => {
+          const b = node.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+          return { x, y, order: Number(getComputedStyle(node).order), hit: node.contains(document.elementFromPoint(x, y)) };
+        }).sort((a,b) => a.order - b.order));
+        for (const [i, cell] of cells.entries()) {
+          assert(cell.hit, 'overlapping navigation entry ' + JSON.stringify(cell));
+          assert(Math.abs(cell.y - rect.y - 24 - Math.floor(i / (count + 1)) * 40) < 1);
+          assert(Math.abs(cell.x - rect.x - 4 - (i % (count + 1) + .5) * (rect.width - 8) / (count + 1)) < 1);
+        }
+      }
     };
     await check(5);
+    for (const id of [1, 0, 1, 0]) {
+      const tab = main.locator('[data-id="' + id + '"]');
+      await tab.click();
+      assert.equal(await tab.getAttribute('aria-pressed'), 'true');
+      assert.equal(await main.locator('[data-id="1"]').getAttribute('data-liuli-nav-slot'), 'fixed');
+      assert(await main.evaluate(() => tabHeights.at(-1) >= 200),
+        'QQ needs a measurable navigation rail to keep Messages and Contacts on tab changes');
+      await check(5);
+    }
+    assert.deepEqual(await main.evaluate(() => clicks.splice(0)), ['1','0','1','0'].map(id => [id,true]));
+    assert(await main.locator('.container-content-view').evaluate(n => {
+      const b = n.getBoundingClientRect();
+      return n.contains(document.elementFromPoint(b.left + 24, b.bottom - 8));
+    }), 'the navigation rail must not intercept content above the dock');
     assert.equal(await toggle.getAttribute('title'), null, 'the expander must not show a native tooltip');
     assert.equal(await toggle.getAttribute('aria-label'), '展开导航');
     // QQ mounts this popup under body and only removes it on animationend.
@@ -220,7 +261,14 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     assert.equal(await main.evaluate(() => document.activeElement.dataset.id), '3');
     await main.locator('.topbar').click();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    await settings.bringToFront();
     const list = settings.locator('.liuli-nav-options .liuli-lo-list');
+    const contacts = list.locator('[data-order-key="上:联系人"]');
+    await contacts.getByRole('button', { name: '隐藏联系人' }).click();
+    await main.locator('[data-id="1"]').waitFor({ state: 'hidden' });
+    await contacts.getByRole('button', { name: '显示联系人' }).click();
+    await main.locator('[data-id="1"][data-liuli-nav-slot="fixed"]').waitFor();
+    await check(5);
     const mail = list.locator('[data-order-key="下:邮箱"]');
     await mail.dragTo(list.locator('[data-order-key="上:消息"]'), { targetPosition: { x: 80, y: 3 } });
     await main.waitForFunction(() => document.querySelector('[data-id="7"]').closest('[data-liuli-nav-slot]').dataset.liuliNavSlot === 'fixed');
@@ -232,7 +280,11 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     await main.locator('[data-id="0"]').evaluate(node => { node.setAttribute('aria-label', '消息 99+条未读'); });
     await mail.getByRole('button', { name: '显示邮箱' }).click();
     await settings.locator('.liuli-mode-row').filter({ hasText: '底部常驻入口数' }).getByText('3').click();
+    await main.bringToFront();
     await check(3);
+    await toggle.click();
+    await check(3, true);
+    await toggle.click();
     await settings.getByText('恢复底部默认顺序和数量').click();
     await check(5);
     await main.setViewportSize({ width: 205, height: 480 });
@@ -250,6 +302,7 @@ const fixture = `<!doctype html><style>${native}</style><body data-liuli-theme="
     assert.equal(await container.getAttribute('data-liuli-bottom-nav'), null);
     assert.equal(await main.locator('body[data-liuli-classic-dock]').count(), 0);
     assert.equal(await main.locator('[data-liuli-nav-slot]').count(), 0);
+    assert.equal(await main.locator('.sidebar__nav').evaluate(n => getComputedStyle(n).display), 'flex');
     // At this width the wide sidebar can be off-screen. Verify teardown on
     // the original node separately from the real hit tests in dock mode.
     await main.locator('[data-id="0"]').dispatchEvent('mouseenter', { bubbles: false, buttons: 0 });

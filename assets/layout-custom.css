@@ -281,9 +281,25 @@ body .q-context-menu.aio-right-click-menu.liuli-menu-sorted > .q-context-menu-se
     scrollbar-width: thin;
     min-height: 0 !important;
   }
-  /* Keep the native buttons, both More entries and their live unread badges. */
-  [data-liuli-nav-grid] :is(.sidebar__upper, .sidebar__lower, .sidebar__nav, .sidebar__menu, .func-menu__item_wrap) {
+  [data-liuli-nav-grid] :is(.sidebar__upper, .sidebar__lower, .sidebar__menu, .func-menu__item_wrap) {
     display: contents !important;
+  }
+  /* QQ 切页时按 .sidebar__nav.offsetHeight 计算原生入口数。display: contents
+   * 会让高度归零，导致「联系人」被收到「更多」。保留可测的纵向导航区，
+   * 让按钮沿用底栏的列和行高，向上多出的空间由工具栏裁切且不拦截点击。 */
+  [data-liuli-nav-grid] .sidebar__nav {
+    display: grid !important;
+    grid-area: 1 / 1 / -1 / -1;
+    grid-template-columns: subgrid;
+    grid-template-rows: repeat(var(--liuli-nav-rows), 40px);
+    place-self: end stretch;
+    place-items: center;
+    align-content: end;
+    height: max(100vh, 100%);
+    pointer-events: none;
+  }
+  [data-liuli-nav-grid] .sidebar__nav > .nav-item {
+    pointer-events: auto;
   }
   [data-liuli-nav-grid] .nav-divider,
   [data-liuli-nav-grid] .version-tip-button:empty,
@@ -297,6 +313,15 @@ body .q-context-menu.aio-right-click-menu.liuli-menu-sorted > .q-context-menu-se
   }
   [data-liuli-nav-slot='fixed'], .liuli-nav-expand {
     grid-row: -2;
+  }
+  /* 上方导航和下方工具分属两个网格，依据同一排序明确指定各自的格子。
+   * 常驻行最后一格留给展开键，额外入口从上一组行的第一列开始。 */
+  [data-liuli-nav-slot='fixed'] {
+    grid-column: calc(var(--liuli-nav-order) + 1);
+  }
+  [data-liuli-nav-slot='extra'] {
+    grid-column: calc(mod(var(--liuli-nav-order) + 1, var(--liuli-nav-cols)) + 1);
+    grid-row: round(down, (var(--liuli-nav-order) + 1) / var(--liuli-nav-cols), 1);
   }
   .liuli-nav-expand {
     grid-column: -2;
